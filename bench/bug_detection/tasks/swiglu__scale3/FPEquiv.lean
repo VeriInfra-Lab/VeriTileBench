@@ -1,49 +1,40 @@
-import bench.bug_detection.tasks.swiglu__scale3.Contract
+import bench.bug_detection.AdmittedKernelPair
+import bench.bug_detection.tasks.swiglu__scale3.IO
+import bench.bug_detection.tasks.swiglu__scale3.Proofs.FP.FixedModel
 
 namespace VeriTile.Bench.BugDetection.swiglu__scale3
-open VeriTile Triton
-noncomputable section
-set_option maxRecDepth 10000
-set_option maxHeartbeats 2000000
-open FP.Structural
+open VeriTile Triton FP.Structural
 open scoped VeriTile.Spec
+open FixedModel
+noncomputable section
 
-abbrev Rules := Spec.Assumptions FP.GuardedFragment
+def runtime (e : AdmittedKernelPair.Model) : AdmittedKernelPair.Runtime where
+  Carrier := e.Carrier
+  inhabited := inferInstance
+  backend := SourceGraph.model e.algebra
+  io := IO.FP.io e.Carrier
+  admissible := IO.FP.admissible
 
-/-- Primitive numerical models are explicit. No whole-program callback runs. -/
-def original {α : Type} (M : Algebra α)
-    (Allowed : (IO.FP.io α).Inputs → Prop) (D : FP.Guarded.Domain α) :
-    ProgramIO.GuardedProgram (IO.FP.io α) (fun vals => IO.FP.admissible vals ∧ Allowed vals) D where
-  jobs := [{ kernel := Kernels.original, backend := M, pids := fun _ => 0 }]
+def original : AdmittedKernelPair.Program runtime where
+  kernel := Kernels.original
   outputPrecision := [.bf16]
 
-def candidate {α : Type} (M : Algebra α)
-    (Allowed : (IO.FP.io α).Inputs → Prop) (D : FP.Guarded.Domain α) :
-    ProgramIO.GuardedProgram (IO.FP.io α) (fun vals => IO.FP.admissible vals ∧ Allowed vals) D where
-  jobs := [{ kernel := Kernels.candidate, backend := M, pids := fun _ => 0 }]
+def candidate : AdmittedKernelPair.Program runtime where
+  kernel := Kernels.candidate
   outputPrecision := [.bf16]
 
-/-- Unsolved equivalence under the displayed input/rule domains.
-Choose primitive models bound to the stated backends before solving this goal. -/
-def equivalenceProblem {α : Type} [Inhabited α] (M N : Algebra α)
-    (Allowed : (IO.FP.io α).Inputs → Prop) (D : FP.Guarded.Domain α) (R : Rules) : Prop :=
-  original M Allowed D ≡[R] candidate N Allowed D
+abbrev Rules := FP.ScalarArithmetic.Rules
 
-def inequivalenceProblem {α : Type} [Inhabited α] (M N : Algebra α)
-    (Allowed : (IO.FP.io α).Inputs → Prop) (D : FP.Guarded.Domain α) (R : Rules) : Prop :=
-  ¬ equivalenceProblem M N Allowed D R
+def equivalenceProblem (R : Rules) : Prop := original ≡[R] candidate
 
-/-- An exact output/interface mismatch is separate from refuting ≡[R]. -/
-def counterexampleProblem {α : Type} [Inhabited α] (M N : Algebra α)
-    (Allowed : (IO.FP.io α).Inputs → Prop) : Prop :=
-  ∃ vals, IO.FP.admissible vals ∧ Allowed vals ∧ ∃ bounds initial left right,
-    (IO.FP.io α).InBounds bounds vals ∧
-    (IO.FP.io α).InputCells vals initial ∧
-    ScheduleSafe bounds [{ kernel := Kernels.original, backend := M, pids := fun _ => 0 }] initial ∧
-    ScheduleSafe bounds [{ kernel := Kernels.candidate, backend := N, pids := fun _ => 0 }] initial ∧
-    runSchedule [{ kernel := Kernels.original, backend := M, pids := fun _ => 0 }] initial = some left ∧
-    runSchedule [{ kernel := Kernels.candidate, backend := N, pids := fun _ => 0 }] initial = some right ∧
-    ∃ offset < 16*2048, left.mem "out" offset ≠ right.mem "out" offset
+specification fp_equivalence (R : Rules) :
+    original ≡[R] candidate := by
+  apply AdmittedKernelPair.Program.ofStrict original candidate R rfl
+  intro e D allowed
+  exact FixedModel.fp_equivalence e.algebra allowed D []
+
+#print_fp_assumptions fp_equivalence
+#axiomsClean fp_equivalence
 
 end
 end VeriTile.Bench.BugDetection.swiglu__scale3

@@ -1,0 +1,95 @@
+import bench.pretrain_kernels.tasks.local_muon_fused_vs_loop.Proofs.FP.CandidateInputCopy
+
+namespace VeriTile.Triton.FP.MuonFusedUniform.OriginalPublish
+
+open VeriTile Triton FP.Structural
+open VeriTile.Triton.FP.PermutePair (Word store16 store32)
+open VeriTile.Bench.PretrainKernels
+open VeriTile.Bench.PretrainKernels.local_muon_bmm_vs_loop
+open VeriTile.Bench.PretrainKernels.local_triton_router_cast.SourceGraph
+
+noncomputable section
+set_option maxRecDepth 18000
+set_option maxHeartbeats 12000000
+set_option linter.unusedSimpArgs false
+attribute [local irreducible] List.finRange TileShape.allIndices
+
+def code (rows cols : Nat) : ComputeKernel :=
+  let vselect_scatter_8_ptr : RegionName := "vselect_scatter_8"
+  let out_ptr : RegionName := "out"
+  triton {
+    z = tl.arange($(rows))
+    value = tl.load($(vselect_scatter_8_ptr) + ((((z / $(35904)) % $(3)) * $(35904)) + (((z / $(cols)) % $(35904/cols)) * $(cols)) + (z % $(cols))), dtype=tl.bfloat16)
+    value = tl.broadcast_to(value, [$(rows)])
+    tl.store($(out_ptr) + z, value)
+  }
+
+theorem narrow_source : (code 107712 136).surfaceBody =
+    local_muon_fused_vs_loop.StageSources.originalStages[75]! := rfl
+
+theorem wide_source : (code 107712 264).surfaceBody =
+    local_muon_fused_vs_loop_wide.StageSources.originalStages[75]! := rfl
+
+def execute (rest : Algebra Word) (rows cols : Nat) (s : State Word) :
+    {t : State Word // run (model rest) (code rows cols).surfaceBody s = some t} := by
+  refine ⟨?_,?_⟩
+  swap
+  simp [code, ComputeKernel.surfaceBody, run, step, evalExpr, evalComputeOp, evalOp_unfold,
+    State.setReg, numeric, bop, store, Region.cast, ComputeDType.eraseDType,
+    Broadcast.leftIndex, Broadcast.rightIndex, TileShape.dropInsertedIndex, Option.bind,
+    State.scatter_regs, integralMod, integralFloorDiv, TileShape.axisDim, ofFloat, toFloat]
+  try rfl
+
+theorem safe (rest : Algebra Word) (rows : Nat) (cols : Nat) (layout : cols = 136 ∨ cols = 264)
+    (s : State Word) (b : RegionName → Nat)
+    (read0 : 107712 ≤ b "vselect_scatter_8")
+    (out : rows ≤ b "out") :
+    Safety.traceSafeList (model rest) b (code rows cols).surfaceBody s := by
+  rcases layout with rfl | rfl <;>
+    simp [code, ComputeKernel.surfaceBody, step, evalExpr, evalComputeOp, evalOp_unfold,
+      State.setReg, numeric, bop, store, Region.cast, ComputeDType.eraseDType,
+    Broadcast.leftIndex, Broadcast.rightIndex, TileShape.dropInsertedIndex, Option.bind,
+    State.scatter_regs, integralMod, integralFloorDiv, TileShape.axisDim, ofFloat, toFloat, Safety.traceSafeList, Safety.stepSafe, Safety.safeExpr,
+      Safety.safeCompute, Safety.safeOp.eq_def, Safety.safeAddress, Safety.safeMask,
+      Safety.addressSafe, Safety.maskActive]
+  all_goals repeat' constructor
+  all_goals
+    try intro j
+    try have indexBound := j.isLt
+    first
+    | exact j.isLt.trans_le out
+    | exact Nat.lt_of_lt_of_le (by omega) read0
+
+theorem frame (rest : Algebra Word) (rows cols : Nat) (s : State Word) (r : RegionName) (i : Nat)
+    (outside : r ≠ "out" ∨ rows ≤ i) :
+    (execute rest rows cols s).val.mem r i = s.mem r i := by
+  simp only [execute]
+  exact DenseRoundtrip.dense_frame rows "out" _ _ r i outside
+
+theorem words (rest : Algebra Word) (rows : Nat) (cols : Nat) (layout : cols = 136 ∨ cols = 264)
+    (s : State Word) (x0 : Word)
+    (source0 : ∀ i < 107712, s.mem "vselect_scatter_8" i = Cell.mk .bf16 x0)
+    : ∀ i < rows, (execute rest rows cols s).val.mem "out" i =
+      Cell.mk .bf16 x0 := by
+  intro i inside
+  simp only [execute]
+  rw [PointwiseScratch.dense_at rows "out" _ _ i inside]
+  try simp only [bop, Broadcast.leftIndex, Broadcast.rightIndex, TileShape.dropInsertedIndex,
+    integralMod, integralFloorDiv, numeric, ofFloat, toFloat, Fin.val_mk]
+  rw [source0 _ (CandidateInputCopy.input_address i cols layout)]
+  try simp only [Cell.read_same]
+  all_goals
+    first
+    | rfl
+    | norm_num [model, ReductionModel.model, Graph.model, Graph.scalar, scalarModel, sourceLiteral,
+        (show FloatDType.real ≠ .bf16 from by decide),
+        (show FloatDType.fp32 ≠ .bf16 from by decide)] <;> rfl
+
+#axiomsClean narrow_source
+#axiomsClean wide_source
+#axiomsClean safe
+#axiomsClean frame
+#axiomsClean words
+
+end
+end VeriTile.Triton.FP.MuonFusedUniform.OriginalPublish

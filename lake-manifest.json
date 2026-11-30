@@ -7,10 +7,10 @@
    "type": "git",
    "subDir": "library",
    "scope": "",
-   "rev": "7577e5edd6892a3ec424ad165eed994f74d50109",
+   "rev": "f2ccc670b73fa540971438011bde95a3e3dbc1b7",
    "name": "veritile",
    "manifestFile": "../lake-manifest.json",
-   "inputRev": "7577e5edd6892a3ec424ad165eed994f74d50109",
+   "inputRev": "f2ccc670b73fa540971438011bde95a3e3dbc1b7",
    "inherited": false,
    "configFile": "lakefile.toml"
   },

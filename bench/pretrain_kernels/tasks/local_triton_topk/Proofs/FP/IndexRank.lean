@@ -1,0 +1,122 @@
+import bench.pretrain_kernels.tasks.local_triton_topk.Proofs.FP.RankCore
+
+namespace VeriTile.Triton.FP.StableTopKScratch
+open VeriTile Triton FP.Structural
+noncomputable section
+set_option maxRecDepth 24000
+set_option maxHeartbeats 7500000
+set_option linter.unusedSimpArgs false
+set_option linter.unusedTactic false
+set_option linter.unreachableTactic false
+
+def indexRankStart (d : Scratch) := (stage4 d).surfaceBody.take 4
+def indexRankLoop (d : Scratch) :=
+  match ((stage4 d).surfaceBody.drop 4).head? with
+  | some (.forRangeDyn _ _ _ _ code) => code
+  | _ => []
+
+def indexRankAfterRank (d : Scratch) := (stage4 d).surfaceBody.drop 5
+
+theorem indexRank_split (d : Scratch) :
+    (stage4 d).surfaceBody=indexRankStart d++
+      [.forRangeDyn indexRanks.other (.constNat 0) (.constNat 4096) (.constNat 1) (indexRankLoop d)]++
+      indexRankAfterRank d := rfl
+
+def indexRankSetup {α : Type} [Inhabited α] (M : Algebra α) (d : Scratch) (s : State α) :
+    {t : State α // run M (indexRankStart d) s=some t} := by
+  refine ⟨?_,?_⟩
+  swap
+  simp [indexRankStart,stage4,ComputeKernel.surfaceBody,run,step,evalExpr,evalComputeOp,evalOp_unfold,
+    State.setReg,numeric,bop,store,Region.cast,ComputeDType.eraseDType,
+    Broadcast.leftIndex,Broadcast.rightIndex,Option.bind,State.scatter_regs]
+  rfl
+
+theorem indexRank_setup_ready {α : Type} [Inhabited α] (M : Algebra α) (d : Scratch) (s : State α)
+    (values : Clean α) (h : ∀ i : Fin 1048576, (s.mem d.clean i.val).read .bf16=values i) :
+    RankReady indexRanks d (indexRankSetup M d s).val values (fun _=>0) := by
+  refine ⟨h,?_,?_,?_,?_⟩
+  · simp [indexRankSetup,indexRanks,State.setReg]
+  · simp [indexRankSetup,indexRanks,State.setReg]
+  · simp only [indexRankSetup,indexRanks]
+    simp [State.setReg,rankRows,cleanCell,readIndex,bop,Broadcast.leftIndex,Broadcast.rightIndex,
+      TileShape.dropInsertedIndex]
+    exact funext (fun i=>h ⟨_,address_bound i.1.val i.2.1.val⟩)
+  · simp [indexRankSetup,indexRanks,State.setReg]
+
+theorem indexRank_setup_safe {α : Type} [Inhabited α] (M : Algebra α) (d : Scratch) (s : State α)
+    (b : RegionName→Nat) (bound : 1048576≤b d.clean) :
+    Safety.traceSafeList M b (indexRankStart d) s := by
+  simp [indexRankStart,stage4,ComputeKernel.surfaceBody,Safety.traceSafeList,Safety.stepSafe,Safety.safeExpr,
+    Safety.safeCompute,Safety.safeOp.eq_def,Safety.safeAddress,Safety.safeMask,Safety.addressSafe,Safety.maskActive,
+    run,step,evalExpr,evalComputeOp,evalOp_unfold,State.setReg,numeric,bop,store,Region.cast,
+    ComputeDType.eraseDType,Broadcast.leftIndex,Broadcast.rightIndex,Option.bind,State.scatter_regs]
+  intro i j
+  exact (address_bound i.val j.val).trans_le bound
+
+def indexRankStep {α : Type} [Inhabited α] (rest : Algebra α) (eq lt : α→α→Bool)
+    (d : Scratch) (s : State α) (values : Clean α) (ranks : RankTile α) (other : Nat)
+    (ready : RankReady indexRanks d s values ranks) :
+    {t : State α // run (model rest eq lt) (indexRankLoop d)
+      (s.setReg indexRanks.other .nat [] (fun _=>other))=some t} := by
+  have hz := ready.z
+  have hl := ready.lane
+  have hr := ready.row
+  have hRank := ready.rank
+  dsimp [indexRanks] at hz hl hr hRank
+  refine ⟨?_,?_⟩
+  swap
+  simp [indexRankLoop,stage4,indexRanks,ComputeKernel.surfaceBody,run,step,evalExpr,evalComputeOp,evalOp_unfold,
+    State.setReg,numeric,numericLt,numericEq,natLt,bop,store,Region.cast,ComputeDType.eraseDType,
+    Broadcast.leftIndex,Broadcast.rightIndex,Option.bind,State.scatter_regs,comparison_eq,comparison_lt,hz,hl,hr,hRank]
+  rfl
+
+theorem indexRank_step_ready {α : Type} [Inhabited α] (rest : Algebra α) (eq lt : α→α→Bool)
+    (d : Scratch) (s : State α) (values : Clean α) (ranks : RankTile α) (other : Nat)
+    (ready : RankReady indexRanks d s values ranks) :
+    RankReady indexRanks d (indexRankStep rest eq lt d s values ranks other ready).val values
+      (advanceRank eq lt values other ranks) := by
+  have hz := ready.z
+  have hl := ready.lane
+  have hr := ready.row
+  have hRank := ready.rank
+  dsimp [indexRanks] at hz hl hr hRank
+  refine ⟨ready.data,?_,?_,?_,?_⟩
+  · simp [indexRankStep,indexRanks,State.setReg,hz,hl,hr,hRank]
+  · simp [indexRankStep,indexRanks,State.setReg,hz,hl,hr,hRank]
+  · simp [indexRankStep,indexRanks,State.setReg,hz,hl,hr,hRank]
+  · simp [indexRankStep,indexRanks,State.setReg,hz,hl,hr,hRank]
+    funext i
+    have a := ready.data ⟨readIndex 4096 256 i.1.val other,address_bound i.1.val other⟩
+    simp only [readIndex] at a
+    simpa [advanceRank,rankRows,cleanCell,readIndex,ofFloat,toFloat,bop,Broadcast.leftIndex,Broadcast.rightIndex,integralMod,
+      TileShape.dropInsertedIndex,a,natLt,numeric]
+
+theorem indexRank_step_safe {α : Type} [Inhabited α] (rest : Algebra α) (eq lt : α→α→Bool)
+    (d : Scratch) (s : State α) (values : Clean α) (ranks : RankTile α) (other : Nat)
+    (ready : RankReady indexRanks d s values ranks) (b : RegionName→Nat) (bound : 1048576≤b d.clean) :
+    Safety.traceSafeList (model rest eq lt) b (indexRankLoop d)
+      (s.setReg indexRanks.other .nat [] (fun _=>other)) := by
+  have hz := ready.z
+  have hl := ready.lane
+  have hr := ready.row
+  have hRank := ready.rank
+  dsimp [indexRanks] at hz hl hr hRank
+  simp [indexRankLoop,stage4,indexRanks,ComputeKernel.surfaceBody,Safety.traceSafeList,Safety.stepSafe,
+    Safety.safeExpr,Safety.safeCompute,Safety.safeOp.eq_def,Safety.safeAddress,Safety.safeMask,Safety.addressSafe,
+    Safety.maskActive,run,step,evalExpr,evalComputeOp,evalOp_unfold,State.setReg,numeric,numericLt,numericEq,natLt,bop,
+    store,Region.cast,ComputeDType.eraseDType,Broadcast.leftIndex,Broadcast.rightIndex,Option.bind,State.scatter_regs,
+    comparison_eq,comparison_lt,hz,hl,hr,hRank]
+  intro i
+  exact (address_bound i.val other).trans_le bound
+
+theorem indexRank_step_mem {α : Type} [Inhabited α] (rest : Algebra α) (eq lt : α→α→Bool)
+    (d : Scratch) (s : State α) (values : Clean α) (ranks : RankTile α) (other : Nat)
+    (ready : RankReady indexRanks d s values ranks) :
+    (indexRankStep rest eq lt d s values ranks other ready).val.mem=s.mem := rfl
+
+#axiomsClean indexRank_setup_ready
+#axiomsClean indexRank_setup_safe
+#axiomsClean indexRank_step_ready
+#axiomsClean indexRank_step_safe
+end
+end VeriTile.Triton.FP.StableTopKScratch

@@ -1,0 +1,132 @@
+import bench.pretrain_kernels.tasks.local_mla_fa4_te_rope_cp_absorb_fwd.Proofs.FP.BuildPositions
+import bench.pretrain_kernels.tasks.local_mla_fa4_te_rope_nonabsorb_dx.Proofs.FP.RotaryMachine
+import bench.pretrain_kernels.tasks.local_mla_fa4_te_rope_nonabsorb_wgrad.Proofs.FP.Models
+import bench.pretrain_kernels.tasks.local_mla_fa4_absorb_varlen_dx.Proofs.FP.AdjointModel
+import bench.pretrain_kernels.tasks.local_mla_fa4_nonabsorb_dx.Proofs.FP.BufferBounds
+import bench.pretrain_kernels.tasks.local_mla_fa4_absorb_varlen_dx.Proofs.FP.FiniteAngleCast
+import bench.pretrain_kernels.tasks.local_mla_fa4_te_rope_thd_absorb_fwd.Proofs.FP.CandidateRotationWords
+import bench.support.FP.PointwiseScratch
+
+namespace VeriTile.Bench.PretrainKernels.local_mla_fa4_nonabsorb_dx.RotaryAdjoint
+
+open VeriTile Triton FP.Structural
+open VeriTile.Triton.FP.PermutePair (Word plus16)
+open VeriTile.Triton.FP.NonAbsorbWideScore (MemoryAs bf read_bf)
+open VeriTile.Triton.FP.StableTopKScratch (Trace)
+open VeriTile.Triton.FP.PointwiseScratch (dense_at)
+open local_mla_fa4_te_rope_thd_absorb_fwd.TraceSources (pin)
+open local_mla_fa4_te_rope_thd_absorb_fwd.CandidateRotationWords (ZeroMemory)
+open local_mla_fa4_te_rope_thd_absorb_fwd
+open local_mla_fa4_absorb_varlen_dx.FiniteAngleCast (FiniteMemory)
+
+
+open local_mla_fa4_hd256_absorb_dx.Arithmetic (withBf16Negate)
+open VeriTile.Triton.FP.FA4Shape (withBf16Sums)
+open local_mla_fa4_hd256_absorb_dx.GradientModel (withLiterals)
+open VeriTile.Triton.FP.PermutePair (store16)
+
+open local_mla_fa4_te_rope_nonabsorb_dx.RotaryMachine (machine bf16_negate bf16_add bf16_mul typed_zero)
+
+noncomputable section
+set_option maxRecDepth 24000
+set_option maxHeartbeats 12500000
+set_option linter.unusedSimpArgs false
+set_option linter.unusedTactic false
+set_option linter.unreachableTactic false
+attribute [local irreducible] List.finRange TileShape.allIndices
+
+
+open VeriTile.Triton.FP.NonAbsorbWideScore (mapped_literals one16)
+open VeriTile.Triton.FP.PermuteProbabilityPair (one32)
+open VeriTile.Triton.FP.PermutePair (store32)
+open local_mla_fa4_te_rope_cp_absorb_fwd.BuildPositions (signed_remainder)
+
+private theorem typed_one (rest : Algebra Word) (p : Option ComputeDType) :
+    (machine rest).cast p .real .bf16 ((machine rest).literal p .real 1.0) = store16 one16 := by
+  have literal : (machine rest).literal p .real 1.0 = store32 one32 :=
+    (mapped_literals (local_mla_fa4_te_rope_nonabsorb_dx.RotaryMachine.profile rest) p).2.2.1
+  rw [literal]
+  change store16 (FP.cast .bf16 .ieeeValue one32) = _
+  exact congrArg store16 (by decide +kernel)
+
+private abbrev limits := BufferBounds.bounds
+
+namespace Stage733
+
+private abbrev chunk := (Kernels.candidate.surfaceBody.drop 733).take 5
+
+private def code (rows : Nat) : ComputeKernel :=
+  let candidate_vto_copy_33_ptr : RegionName := "candidate_vto_copy_33"
+  let candidate_vadd_16_ptr : RegionName := "candidate_vadd_16"
+  let candidate_vcat_6_ptr : RegionName := "candidate_vcat_6"
+  triton {
+    r143_z = tl.arange($(rows))
+    r143_value = tl.where((r143_z % $(320)) < $(256), tl.load($(candidate_vto_copy_33_ptr) + ((((r143_z / $(40960)) % $(2)) * $(32768)) + (((r143_z / $(320)) % $(128)) * $(256)) + (((r143_z % $(320)) - $(0)) % $(256))), dtype=tl.bfloat16), tl.load($(candidate_vadd_16_ptr) + ((((((((r143_z / $(40960)) % $(2)) * $(8192)) + (((r143_z / $(320)) % $(128)) * $(64)) + ((r143_z % $(320)) - $(256))) / $(8192)) % $(2)) * $(8192)) + (((((((r143_z / $(40960)) % $(2)) * $(8192)) + (((r143_z / $(320)) % $(128)) * $(64)) + ((r143_z % $(320)) - $(256))) / $(64)) % $(128)) * $(64)) + (((((r143_z / $(40960)) % $(2)) * $(8192)) + (((r143_z / $(320)) % $(128)) * $(64)) + ((r143_z % $(320)) - $(256))) % $(64))), dtype=tl.bfloat16))
+    r143_value = r143_value.to(tl.bfloat16)
+    r143_value = tl.broadcast_to(r143_value, [$(rows)])
+    tl.store($(candidate_vcat_6_ptr) + r143_z, r143_value)
+  }
+
+private theorem source : (code 81920).surfaceBody = chunk := rfl
+
+private def evaluate (rest : Algebra Word) (rows : Nat) (s : State Word) :
+    {t : State Word // run (machine rest) (code rows).surfaceBody s = some t} := by
+  refine ⟨?_, ?_⟩
+  swap
+  simp [code, ComputeKernel.surfaceBody, run, step, evalExpr, evalComputeOp, evalOp_unfold,
+    State.setReg, numeric, natLe, natLt, numericEq, numericLe, numericLt, bop, store, Region.cast,
+    ComputeDType.eraseDType, Broadcast.leftIndex, Broadcast.rightIndex, TileShape.dropInsertedIndex,
+    Option.bind, State.scatter_regs, integralMod, integralFloorDiv, TileShape.axisDim, ofFloat, toFloat]
+  try rfl
+
+private theorem safe (rest : Algebra Word) (rows : Nat) (s : State Word)
+    (write : rows ≤ limits "candidate_vcat_6")
+    (bound0 : 65536 ≤ limits "candidate_vto_copy_33")
+    (bound1 : 16384 ≤ limits "candidate_vadd_16") :
+    Safety.traceSafeList (machine rest) limits (code rows).surfaceBody s := by
+  simp [code, ComputeKernel.surfaceBody, run, step, evalExpr, evalComputeOp, evalOp_unfold,
+    State.setReg, numeric, natLe, natLt, numericEq, numericLe, numericLt, bop, store, Region.cast,
+    ComputeDType.eraseDType, Broadcast.leftIndex, Broadcast.rightIndex, TileShape.dropInsertedIndex,
+    Option.bind, State.scatter_regs, integralMod, integralFloorDiv, TileShape.axisDim, ofFloat, toFloat,
+    Safety.traceSafeList, Safety.stepSafe, Safety.safeExpr, Safety.safeCompute, Safety.safeOp.eq_def,
+    Safety.safeAddress, Safety.safeMask, Safety.addressSafe, Safety.maskActive]
+  repeat' constructor
+  all_goals
+    intro i
+    first
+    | exact i.isLt.trans_le write
+    | exact Nat.lt_of_lt_of_le (by first | omega | simp only [signed_remainder, Int.tmod_def] <;> split <;> omega | split <;> omega) bound0
+    | exact Nat.lt_of_lt_of_le (by first | omega | simp only [signed_remainder, Int.tmod_def] <;> split <;> omega | split <;> omega) bound1
+
+private theorem words (rest : Algebra Word) (s : State Word)
+    (input0 : ZeroMemory s "candidate_vto_copy_33" 65536)
+    (input1 : ZeroMemory s "candidate_vadd_16" 16384) :
+    ZeroMemory (evaluate rest 81920 s).val "candidate_vcat_6" 81920 := by
+  intro i live
+  simp only [evaluate]
+  rw [dense_at 81920 "candidate_vcat_6" _ _ i live]
+  simp only [bop, Broadcast.leftIndex, Broadcast.rightIndex, TileShape.dropInsertedIndex,
+    integralMod, integralFloorDiv, numeric, natLt, natLe, numericEq, numericLe, ofFloat,
+    toFloat, Fin.val_mk, Nat.sub_zero, bf16_mul, bf16_add, bf16_negate, typed_zero, typed_one]
+  split
+  · obtain ⟨sign, cell⟩ := input0 (((((i / 40960) % 2) * 32768) + (((i / 320) % 128) * 256) + (((i % 320) - 0) % 256))) (by omega)
+    erw [cell, read_bf]
+    exact ⟨sign, rfl⟩
+  · obtain ⟨sign, cell⟩ := input1 (((((((((i / 40960) % 2) * 8192) + (((i / 320) % 128) * 64) + ((i % 320) - 256)) / 8192) % 2) * 8192) + (((((((i / 40960) % 2) * 8192) + (((i / 320) % 128) * 64) + ((i % 320) - 256)) / 64) % 128) * 64) + (((((i / 40960) % 2) * 8192) + (((i / 320) % 128) * 64) + ((i % 320) - 256)) % 64))) (by omega)
+    erw [cell, read_bf]
+    exact ⟨sign, rfl⟩
+
+attribute [local irreducible] evaluate Kernels.candidate in
+theorem execute (rest : Algebra Word) (s : State Word)
+    (input0 : ZeroMemory s "candidate_vto_copy_33" 65536)
+    (input1 : ZeroMemory s "candidate_vadd_16" 16384) :
+    ∃ t, Trace (machine rest) limits chunk s t ∧ ZeroMemory t "candidate_vcat_6" 81920 := by
+  let ran := evaluate rest 81920 s
+  exact ⟨ran.val, pin ⟨ran.property, safe rest 81920 s (by decide +kernel) (by decide +kernel) (by decide +kernel)⟩ source,
+    words rest s input0 input1⟩
+
+#axiomsClean execute
+end Stage733
+
+end
+end VeriTile.Bench.PretrainKernels.local_mla_fa4_nonabsorb_dx.RotaryAdjoint

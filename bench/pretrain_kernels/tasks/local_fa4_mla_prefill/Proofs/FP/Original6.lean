@@ -1,0 +1,73 @@
+import bench.pretrain_kernels.tasks.local_fa4_mla_prefill.Proofs.FP.OriginalSource
+import bench.pretrain_kernels.tasks.local_fa4_mla_prefill.Proofs.FP.WordModel
+import bench.support.FP.DenseRoundtrip
+import bench.support.FP.PointwiseScratch
+
+namespace VeriTile.Triton.FP.FA4MLA.Prefill
+open VeriTile Triton FP.Structural
+open VeriTile.Triton.FP.PermutePair (Word)
+noncomputable section
+set_option maxRecDepth 20000
+set_option maxHeartbeats 9000000
+set_option linter.unusedSimpArgs false
+set_option linter.unusedVariables false
+attribute [local irreducible] List.finRange TileShape.allIndices
+
+def widthOriginal6 (rows : Nat) : ComputeKernel :=
+  let vmasked_fill_ptr : RegionName := "vmasked_fill"
+  let vmul_ptr : RegionName := "vmul"
+  let vadd_ptr : RegionName := "vadd"
+  triton {
+    r6_z = tl.arange($(rows))
+    r6_value = (tl.load($(vmul_ptr) + ((((r6_z / $(131072)) % $(2)) * $(131072)) + (((r6_z / $(16384)) % $(8)) * $(16384)) + (((r6_z / $(128)) % $(128)) * $(128)) + (r6_z % $(128))), dtype=tl.bfloat16) + tl.load($(vmasked_fill_ptr) + ((((r6_z / $(131072)) % $(2)) * $(16384)) + (((r6_z / $(128)) % $(128)) * $(128)) + (r6_z % $(128))), dtype=tl.bfloat16))
+    r6_value = r6_value.to(tl.bfloat16)
+    r6_value = tl.broadcast_to(r6_value, [$(rows)])
+    tl.store($(vadd_ptr) + r6_z, r6_value)
+  }
+
+theorem widthOriginal6_exact : widthOriginal6 262144=original6 := rfl
+
+def runOriginal6 (rest : Algebra Word) (rows : Nat) (s : State Word) :
+    {t : State Word // run (model rest) (widthOriginal6 rows).surfaceBody s=some t} := by
+  refine ⟨?_,?_⟩
+  swap
+  simp [widthOriginal6,ComputeKernel.surfaceBody,run,step,evalExpr,evalComputeOp,evalOp_unfold,
+    State.setReg,numeric,natLe,natLt,numericEq,numericLe,numericLt,bop,store,Region.cast,ComputeDType.eraseDType,
+    Broadcast.leftIndex,Broadcast.rightIndex,TileShape.dropInsertedIndex,Option.bind,State.scatter_regs,
+    integralMod,integralFloorDiv,TileShape.axisDim,ofFloat,toFloat,
+    sum_fp32,sum_real,max_fp32,max_real]
+  try rfl
+
+theorem safeOriginal6 (rest : Algebra Word) (rows : Nat) (s : State Word) (b : RegionName→Nat)
+    (read0 : 262144≤b "vmul") (read1 : 32768≤b "vmasked_fill") (fit : rows≤262144) (out : rows≤b "vadd") :
+    Safety.traceSafeList (model rest) b (widthOriginal6 rows).surfaceBody s := by
+  simp [widthOriginal6,ComputeKernel.surfaceBody,run,step,evalExpr,evalComputeOp,evalOp_unfold,
+    State.setReg,numeric,natLe,natLt,numericEq,numericLe,numericLt,bop,store,Region.cast,ComputeDType.eraseDType,
+    Broadcast.leftIndex,Broadcast.rightIndex,TileShape.dropInsertedIndex,Option.bind,State.scatter_regs,
+    integralMod,integralFloorDiv,TileShape.axisDim,ofFloat,toFloat,
+    sum_fp32,sum_real,max_fp32,max_real,Safety.traceSafeList,Safety.stepSafe,Safety.safeExpr,Safety.safeCompute,
+    Safety.safeOp.eq_def,Safety.safeAddress,Safety.safeMask,Safety.addressSafe,Safety.maskActive]
+  repeat' constructor
+  all_goals
+    try intro j
+    try intro k
+    try have sized := j.isLt
+    try have laneSized := k.isLt
+    first
+    | exact j.isLt.trans_le out
+    | refine Nat.lt_of_lt_of_le ?_ read0
+      first | omega | split <;> omega | simp only [Int.tmod_def] <;> split <;> omega
+    | refine Nat.lt_of_lt_of_le ?_ read1
+      first | omega | split <;> omega | simp only [Int.tmod_def] <;> split <;> omega
+
+theorem frameOriginal6 (rest : Algebra Word) (rows : Nat) (s : State Word)
+    (r : RegionName) (i : Nat) (outside : Or (r ≠ "vadd") (rows ≤ i)) :
+    (runOriginal6 rest rows s).val.mem r i=s.mem r i := by
+  simp only [runOriginal6]
+  exact DenseRoundtrip.dense_frame rows "vadd" _ _ r i outside
+
+#axiomsClean widthOriginal6_exact
+#axiomsClean safeOriginal6
+#axiomsClean frameOriginal6
+end
+end VeriTile.Triton.FP.FA4MLA.Prefill

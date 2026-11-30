@@ -1,0 +1,246 @@
+import bench.pretrain_kernels.tasks.local_mla_fa4_absorb_wgrad.Proofs.FP.WitnessInput
+import bench.pretrain_kernels.tasks.local_mla_fa4_absorb_wgrad.Proofs.FP.WeightProjectionInput
+import bench.pretrain_kernels.tasks.local_mla_fa4_nonabsorb_fwd.Proofs.FP.Model
+
+namespace VeriTile.Bench.PretrainKernels.local_mla_fa4_absorb_wgrad.ReferenceWeightProjection
+open VeriTile Triton FP.Structural
+open VeriTile.Triton.FP.NonAbsorbWideScore
+open VeriTile.Triton.FP.StableTopKScratch (Trace)
+open VeriTile.Triton.FP.PermutePair (Word)
+noncomputable section
+set_option maxRecDepth 50000
+set_option maxHeartbeats 19000000
+set_option linter.unusedSimpArgs false
+set_option linter.unusedVariables false
+attribute [local irreducible] List.finRange TileShape.allIndices
+attribute [local irreducible] VeriTile.Bench.PretrainKernels.local_triton_router_cast.SourceGraph.Graph.values
+
+def code (rows cols : Nat) : ComputeKernel :=
+  let vcat_4 : RegionName := "vcat_4"
+  let vto_copy_20 : RegionName := "vto_copy_20"
+  let vmm_6 : RegionName := "vmm_6"
+  triton {
+    r69_row = tl.arange($(rows))
+    r69_col = tl.arange($(cols))
+    r69_lane = tl.arange($(256))
+    r69_left = tl.load($(vcat_4) + ((((((r69_lane[None, :] * $(2048)) + r69_row[:, None]) / $(262144)) % $(2)) * $(262144)) + (((((((((r69_lane[None, :] * $(2048)) + r69_row[:, None]) / $(262144)) % $(2)) * $(262144)) + (((((r69_lane[None, :] * $(2048)) + r69_row[:, None]) / $(2048)) % $(128)) * $(2048)) + (((r69_lane[None, :] * $(2048)) + r69_row[:, None]) % $(2048))) / $(256)) % $(8)) * $(32768)) + (((((r69_lane[None, :] * $(2048)) + r69_row[:, None]) / $(2048)) % $(128)) * $(256)) + (((((((r69_lane[None, :] * $(2048)) + r69_row[:, None]) / $(262144)) % $(2)) * $(262144)) + (((((r69_lane[None, :] * $(2048)) + r69_row[:, None]) / $(2048)) % $(128)) * $(2048)) + (((r69_lane[None, :] * $(2048)) + r69_row[:, None]) % $(2048))) % $(256))), dtype=tl.bfloat16)
+    r69_right = tl.load($(vto_copy_20) + ((((((r69_lane[:, None] * $(512)) + r69_col[None, :]) / $(65536)) % $(2)) * $(65536)) + (((((r69_lane[:, None] * $(512)) + r69_col[None, :]) / $(512)) % $(128)) * $(512)) + (((r69_lane[:, None] * $(512)) + r69_col[None, :]) % $(512))), dtype=tl.bfloat16)
+    r69_value = tl.dot(r69_left, r69_right)
+    r69_value = r69_value.to(tl.bfloat16)
+    tl.store($(vmm_6) + ((r69_row[:, None] * $(512)) + r69_col[None, :]), r69_value)
+  }
+
+theorem code_exact :  (code 2048 512).surfaceBody = (Kernels.original.surfaceBody.drop 368).take 8 := rfl
+
+def axesCode (rows cols : Nat) := (code rows cols).surfaceBody.take 3
+
+def bodyCode (rows cols : Nat) := (code rows cols).surfaceBody.drop 3
+
+theorem partition (rows cols : Nat) :
+    (code rows cols).surfaceBody = axesCode rows cols ++ bodyCode rows cols := by
+  exact (List.take_append_drop 3 _).symm
+
+structure Axes (rows cols : Nat) (s : State Word) : Prop where
+  row : s.regs .nat [rows] "r69_row"=some (fun i=>i.1.val)
+  col : s.regs .nat [cols] "r69_col"=some (fun i=>i.1.val)
+  reduction : s.regs .nat [256] "r69_lane"=some (fun i=>i.1.val)
+
+def prepare (rest : Algebra Word) (rows cols : Nat) (s : State Word) :
+    {t : State Word // run (model rest) (axesCode rows cols) s=some t} := by
+  refine ⟨?_,?_⟩
+  swap
+  simp [axesCode,code,ComputeKernel.surfaceBody,run,step,evalExpr,evalComputeOp,evalOp_unfold,
+    State.setReg,numeric,natLe,natLt,numericEq,numericLe,numericLt,bop,store,Region.cast,ComputeDType.eraseDType,
+    Broadcast.leftIndex,Broadcast.rightIndex,TileShape.dropInsertedIndex,Option.bind,State.scatter_regs,
+    integralMod,integralFloorDiv,TileShape.axisDim,ofFloat,toFloat,supported16,supported32,supportedUntyped,canonical_fp32_load]
+  try rfl
+
+theorem prepare_mem (rest : Algebra Word) (rows cols : Nat) (s : State Word) :
+    (prepare rest rows cols s).val.mem = s.mem := by
+  unfold prepare
+  rfl
+
+theorem axes_ready (rest : Algebra Word) (rows cols : Nat) (s : State Word) :
+    Axes rows cols (prepare rest rows cols s).val := by
+  constructor <;> simp [prepare,State.setReg]
+
+theorem prepare_safe (rest : Algebra Word) (rows cols : Nat) (s : State Word) (b : RegionName→Nat) :
+    Safety.traceSafeList (model rest) b (axesCode rows cols) s := by
+  simp [axesCode,code,ComputeKernel.surfaceBody,run,step,evalExpr,evalComputeOp,evalOp_unfold,
+    State.setReg,numeric,natLe,natLt,numericEq,numericLe,numericLt,bop,store,Region.cast,ComputeDType.eraseDType,
+    Broadcast.leftIndex,Broadcast.rightIndex,TileShape.dropInsertedIndex,Option.bind,State.scatter_regs,
+    integralMod,integralFloorDiv,TileShape.axisDim,ofFloat,toFloat,supported16,supported32,supportedUntyped,canonical_fp32_load,Safety.traceSafeList,Safety.stepSafe,Safety.safeExpr,Safety.safeCompute,Safety.safeOp.eq_def,
+    Safety.safeAddress,Safety.safeMask,Safety.addressSafe,Safety.maskActive]
+
+open WeightProjectionInput (leftCode leftWords left_read left_safe rightCode rightWords right_read right_safe)
+
+private def loadCode (rows cols : Nat) : List ComputeStmt := [leftCode rows, rightCode cols]
+private def tailCode (rows cols : Nat) : List ComputeStmt := (bodyCode rows cols).drop 2
+
+private theorem split_body (rows cols : Nat) :
+    loadCode rows cols ++ tailCode rows cols = bodyCode rows cols := rfl
+
+private def withLeft (rows : Nat) (s : State Word) : State Word :=
+  s.setReg "r69_left" .bf16 [rows, 256] (leftWords rows s)
+
+def loaded (rows cols : Nat) (s : State Word) : State Word :=
+  (withLeft rows s).setReg "r69_right" .bf16 [256, cols] (rightWords cols s)
+
+private theorem read_left (M : Algebra Word) (rows cols : Nat) (s : State Word) (axes : Axes rows cols s) :
+    step (model M) (leftCode rows) s = some (withLeft rows s) :=
+  left_read (model M) rows s axes.row axes.reduction
+
+private theorem read_right (M : Algebra Word) (rows cols : Nat) (s : State Word) (axes : Axes rows cols s) :
+    step (model M) (rightCode cols) (withLeft rows s) = some (loaded rows cols s) := by
+  have col : (withLeft rows s).regs .nat [cols] "r69_col" = some (fun i => i.1.val) := by
+    simp [withLeft, State.setReg, axes.col]
+  have reduction : (withLeft rows s).regs .nat [256] "r69_lane" = some (fun i => i.1.val) := by
+    simp [withLeft, State.setReg, axes.reduction]
+  exact right_read (model M) cols (withLeft rows s) col reduction
+
+private theorem run_loads (M : Algebra Word) (rows cols : Nat) (s : State Word) (axes : Axes rows cols s) :
+    run (model M) (loadCode rows cols) s = some (loaded rows cols s) := by
+  rw [loadCode, run, read_left M rows cols s axes]
+  change run (model M) [rightCode cols] (withLeft rows s) = _
+  rw [run, read_right M rows cols s axes]
+  change run (model M) [] (loaded rows cols s) = _
+  rw [run]
+
+private theorem load_safety (M : Algebra Word) (rows cols : Nat) (s : State Word) (axes : Axes rows cols s)
+    (b : RegionName → Nat) (source0 : 524288 ≤ b "vcat_4") (source1 : 131072 ≤ b "vto_copy_20") :
+    Trace (model M) b (loadCode rows cols) s (loaded rows cols s) := by
+  have rightCol : (withLeft rows s).regs .nat [cols] "r69_col" = some (fun i => i.1.val) := by
+    simp [withLeft, State.setReg, axes.col]
+  have rightLane : (withLeft rows s).regs .nat [256] "r69_lane" = some (fun i => i.1.val) := by
+    simp [withLeft, State.setReg, axes.reduction]
+  constructor
+  · exact run_loads M rows cols s axes
+  · rw [loadCode, Safety.traceSafeList_cons]
+    refine ⟨left_safe (model M) b rows s axes.row axes.reduction source0, fun t stepped => ?_⟩
+    rw [read_left M rows cols s axes] at stepped
+    obtain rfl := Option.some.inj stepped
+    rw [Safety.traceSafeList_cons]
+    exact ⟨right_safe (model M) b cols _ rightCol rightLane source1,
+      fun state _ => Safety.traceSafeList_nil _ _ state⟩
+
+def finish (rest : Algebra Word) (rows cols : Nat) (s : State Word)
+    (row : s.regs .nat [rows] "r69_row" = some (fun i => i.1.val))
+    (col : s.regs .nat [cols] "r69_col" = some (fun i => i.1.val))
+    (left : Values Word .bf16 [rows, 256]) (right : Values Word .bf16 [256, cols])
+    (readLeft : s.regs .bf16 [rows, 256] "r69_left" = some left)
+    (readRight : s.regs .bf16 [256, cols] "r69_right" = some right) :
+    {t : State Word // run (model rest) (tailCode rows cols) s = some t} := by
+  refine ⟨?_, ?_⟩
+  swap
+  simp [tailCode, bodyCode, code, ComputeKernel.surfaceBody, run, step, evalExpr, evalComputeOp, evalOp_unfold,
+    State.setReg, numeric, natLe, natLt, numericEq, numericLe, numericLt, bop, store, Region.cast,
+    ComputeDType.eraseDType, Broadcast.leftIndex, Broadcast.rightIndex, TileShape.dropInsertedIndex,
+    Option.bind, State.scatter_regs, integralMod, integralFloorDiv, TileShape.axisDim, ofFloat, toFloat,
+    supported16, supported32, supportedUntyped, canonical_fp32_load, row, col, readLeft, readRight]
+  try rfl
+
+private theorem finish_safe (rest : Algebra Word) (rows cols : Nat) (s : State Word)
+    (row : s.regs .nat [rows] "r69_row" = some (fun i => i.1.val))
+    (col : s.regs .nat [cols] "r69_col" = some (fun i => i.1.val))
+    (left : Values Word .bf16 [rows, 256]) (right : Values Word .bf16 [256, cols])
+    (readLeft : s.regs .bf16 [rows, 256] "r69_left" = some left)
+    (readRight : s.regs .bf16 [256, cols] "r69_right" = some right)
+    (b : RegionName → Nat) (rowsFit : rows ≤ 2048) (colsFit : cols ≤ 512) (write : 1048576 ≤ b "vmm_6") :
+    Safety.traceSafeList (model rest) b (tailCode rows cols) s := by
+  simp [tailCode, bodyCode, code, ComputeKernel.surfaceBody, run, step, evalExpr, evalComputeOp, evalOp_unfold,
+    State.setReg, numeric, natLe, natLt, numericEq, numericLe, numericLt, bop, store, Region.cast,
+    ComputeDType.eraseDType, Broadcast.leftIndex, Broadcast.rightIndex, TileShape.dropInsertedIndex,
+    Option.bind, State.scatter_regs, integralMod, integralFloorDiv, TileShape.axisDim, ofFloat, toFloat,
+    supported16, supported32, supportedUntyped, canonical_fp32_load, row, col, readLeft, readRight,
+    Safety.traceSafeList, Safety.stepSafe, Safety.safeExpr, Safety.safeCompute, Safety.safeOp.eq_def,
+    Safety.safeAddress, Safety.safeMask, Safety.addressSafe, Safety.maskActive]
+  repeat' constructor
+  all_goals
+    intro i
+    first
+    | intro j
+      have hi := i.isLt
+      have hj := j.isLt
+      exact Nat.lt_of_lt_of_le (by omega) write
+    | have hi := i.1.isLt
+      have hj := i.2.1.isLt
+      exact Nat.lt_of_lt_of_le (by omega) write
+
+theorem loaded_row {rows cols : Nat} {s : State Word} (axes : Axes rows cols s) :
+    (loaded rows cols s).regs .nat [rows] "r69_row" = some (fun i => i.1.val) := by
+  simp [loaded, withLeft, State.setReg, axes.row]
+
+theorem loaded_col {rows cols : Nat} {s : State Word} (axes : Axes rows cols s) :
+    (loaded rows cols s).regs .nat [cols] "r69_col" = some (fun i => i.1.val) := by
+  simp [loaded, withLeft, State.setReg, axes.col]
+
+theorem loaded_left (rows cols : Nat) (s : State Word) :
+    (loaded rows cols s).regs .bf16 [rows, 256] "r69_left" = some (leftWords rows s) := by
+  simp [loaded, withLeft, State.setReg]
+
+theorem loaded_right (rows cols : Nat) (s : State Word) :
+    (loaded rows cols s).regs .bf16 [256, cols] "r69_right" = some (rightWords cols s) := by
+  simp [loaded, State.setReg]
+
+attribute [local irreducible] loaded finish in
+def evaluate (M : Algebra Word) (rows cols : Nat) (s : State Word) (axes : Axes rows cols s) :
+    {t : State Word // run (model M) (bodyCode rows cols) s = some t} := by
+  let t := finish M rows cols (loaded rows cols s) (loaded_row axes) (loaded_col axes)
+    (leftWords rows s) (rightWords cols s) (loaded_left rows cols s) (loaded_right rows cols s)
+  refine ⟨t.val, ?_⟩
+  have loading := run_loads M rows cols s axes
+  rw [← split_body, run_append, loading]
+  exact t.property
+
+theorem evaluate_val (rest : Algebra Word) (rows cols : Nat) (s : State Word) (axes : Axes rows cols s) :
+    (evaluate rest rows cols s axes).val =
+      (finish rest rows cols (loaded rows cols s) (loaded_row axes) (loaded_col axes)
+        (leftWords rows s) (rightWords cols s) (loaded_left rows cols s) (loaded_right rows cols s)).val := rfl
+
+attribute [local irreducible] loaded finish in
+theorem evaluate_safe (M : Algebra Word) (rows cols : Nat) (s : State Word) (axes : Axes rows cols s)
+    (b : RegionName → Nat) (rowsFit : rows ≤ 2048) (colsFit : cols ≤ 512)
+    (source0 : 524288 ≤ b "vcat_4") (source1 : 131072 ≤ b "vto_copy_20") (out : 1048576 ≤ b "vmm_6") :
+    Safety.traceSafeList (model M) b (bodyCode rows cols) s := by
+  let t := finish M rows cols (loaded rows cols s) (loaded_row axes) (loaded_col axes)
+    (leftWords rows s) (rightWords cols s) (loaded_left rows cols s) (loaded_right rows cols s)
+  have loadedStep := load_safety M rows cols s axes b source0 source1
+  have tail : Trace (model M) b (tailCode rows cols) (loaded rows cols s) t.val :=
+    ⟨t.property, finish_safe M rows cols _ (loaded_row axes) (loaded_col axes) _ _
+      (loaded_left rows cols s) (loaded_right rows cols s) b rowsFit colsFit out⟩
+  have whole : Trace (model M) b (bodyCode rows cols) s t.val :=
+    split_body rows cols ▸ loadedStep.concat tail
+  exact whole.safe
+
+private abbrev limits := WitnessInput.bounds
+
+attribute [local irreducible] prepare evaluate in
+theorem execute_prepared (rest : Algebra Word) (s : State Word) :
+    let p := prepare rest 2048 512 s
+    let axes := axes_ready rest 2048 512 s
+    let t := evaluate rest 2048 512 p.val axes
+    Trace (model rest) limits ((Kernels.original.surfaceBody.drop 368).take 8) s t.val := by
+  let p := prepare rest 2048 512 s
+  let axes := axes_ready rest 2048 512 s
+  let t := evaluate rest 2048 512 p.val axes
+  have first : Trace (model rest) limits (axesCode 2048 512) s p.val :=
+    ⟨p.property, prepare_safe rest 2048 512 s limits⟩
+  have second : Trace (model rest) limits (bodyCode 2048 512) p.val t.val :=
+    ⟨t.property, evaluate_safe rest 2048 512 p.val axes limits (by decide) (by decide)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel)⟩
+  have complete : Trace (model rest) limits (code 2048 512).surfaceBody s t.val := by
+    rw [partition]
+    exact first.concat second
+  exact code_exact ▸ complete
+
+attribute [local irreducible] prepare evaluate in
+theorem execute (rest : Algebra Word) (s : State Word) :
+    ∃ t, Trace (model rest) limits ((Kernels.original.surfaceBody.drop 368).take 8) s t :=
+  ⟨_, execute_prepared rest s⟩
+
+#axiomsClean code_exact
+#axiomsClean evaluate_safe
+#axiomsClean execute
+
+end
+end VeriTile.Bench.PretrainKernels.local_mla_fa4_absorb_wgrad.ReferenceWeightProjection

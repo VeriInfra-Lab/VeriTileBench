@@ -16,8 +16,8 @@ by the scalar derivation, an arbitrary shared reduction schedule, and support
 for fp32 comparisons. Branch outcomes are unrestricted. The row length is
 symbolic. The specification includes successful execution and a memory frame.
 
-Proofs/Unconditional.lean retains a scalar countermodel showing why the
-fallback branches cannot be removed under the admitted numerical rules.
+Proofs/Unconditional.lean checks the singleton witness for the formula with
+the fallbacks removed. Its exact backend violates full-domain ADD-ASSOC.
 -/
 
 noncomputable section

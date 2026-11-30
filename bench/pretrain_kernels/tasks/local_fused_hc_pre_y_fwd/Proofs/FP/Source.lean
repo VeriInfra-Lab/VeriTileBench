@@ -1,0 +1,402 @@
+import bench.support.FP.DenseTile
+import bench.support.FP.PointwiseScratch
+import bench.pretrain_kernels.tasks.local_fused_hc_pre_y_fwd.Kernels
+import bench.pretrain_kernels.tasks.local_mla_fa4_nonabsorb_native_norm_fwd.Proofs.FP.Model
+
+namespace VeriTile.Triton.FP.FA4NativeNorm.HCPreYFwd
+open VeriTile Triton FP.Structural
+open VeriTile.Triton.FP.PermutePair (Word)
+noncomputable section
+set_option maxRecDepth 22000
+set_option maxHeartbeats 23000000
+
+def original0 : ComputeKernel :=
+  let input0_ptr : RegionName := "input0"
+  let vto_copy_ptr : RegionName := "vto_copy"
+  triton {
+    r0_z = tl.arange($(67108864))
+    r0_value = tl.load($(input0_ptr) + ((((r0_z / $(33554432)) % $(2)) * $(33554432)) + (((r0_z / $(8192)) % $(4096)) * $(8192)) + (((((((r0_z / $(33554432)) % $(2)) * $(33554432)) + (((r0_z / $(8192)) % $(4096)) * $(8192)) + (r0_z % $(8192))) / $(2048)) % $(4)) * $(2048)) + (((((r0_z / $(33554432)) % $(2)) * $(33554432)) + (((r0_z / $(8192)) % $(4096)) * $(8192)) + (r0_z % $(8192))) % $(2048))), dtype=tl.bfloat16)
+    r0_value = r0_value.to(tl.float32)
+    r0_value = tl.broadcast_to(r0_value, [$(67108864)])
+    tl.store($(vto_copy_ptr) + r0_z, r0_value)
+  }
+
+def original1 : ComputeKernel :=
+  let vto_copy_ptr : RegionName := "vto_copy"
+  let vpow_1_ptr : RegionName := "vpow_1"
+  triton {
+    r1_z = tl.arange($(67108864))
+    r1_value = ((tl.load($(vto_copy_ptr) + ((((r1_z / $(33554432)) % $(2)) * $(33554432)) + (((r1_z / $(8192)) % $(4096)) * $(8192)) + (r1_z % $(8192))), dtype=tl.float32)) * (tl.load($(vto_copy_ptr) + ((((r1_z / $(33554432)) % $(2)) * $(33554432)) + (((r1_z / $(8192)) % $(4096)) * $(8192)) + (r1_z % $(8192))), dtype=tl.float32)))
+    r1_value = r1_value.to(tl.float32)
+    r1_value = tl.broadcast_to(r1_value, [$(67108864)])
+    tl.store($(vpow_1_ptr) + r1_z, r1_value)
+  }
+
+def original2 : ComputeKernel :=
+  let vpow_1_ptr : RegionName := "vpow_1"
+  let vmean_ptr : RegionName := "vmean"
+  triton {
+    r2_z = tl.arange($(8192))
+    r2_lane = tl.arange($(8192))
+    r2_value = (tl.sum(tl.load($(vpow_1_ptr) + ((((r2_z[:, None] / $(4096)) % $(2)) * $(33554432)) + ((r2_z[:, None] % $(4096)) * $(8192)) + r2_lane[None, :]), dtype=tl.float32), axis=1) / 8192.0)
+    r2_value = r2_value.to(tl.float32)
+    r2_value = tl.broadcast_to(r2_value, [$(8192)])
+    tl.store($(vmean_ptr) + r2_z, r2_value)
+  }
+
+def original3 : ComputeKernel :=
+  let vmean_ptr : RegionName := "vmean"
+  let vadd_ptr : RegionName := "vadd"
+  triton {
+    r3_z = tl.arange($(8192))
+    r3_value = (tl.load($(vmean_ptr) + ((((r3_z / $(4096)) % $(2)) * $(4096)) + (r3_z % $(4096))), dtype=tl.float32) + 0.000001)
+    r3_value = r3_value.to(tl.float32)
+    r3_value = tl.broadcast_to(r3_value, [$(8192)])
+    tl.store($(vadd_ptr) + r3_z, r3_value)
+  }
+
+def original4 : ComputeKernel :=
+  let vadd_ptr : RegionName := "vadd"
+  let vrsqrt_ptr : RegionName := "vrsqrt"
+  triton {
+    r4_z = tl.arange($(8192))
+    r4_value = tl.rsqrt(tl.load($(vadd_ptr) + ((((r4_z / $(4096)) % $(2)) * $(4096)) + (r4_z % $(4096))), dtype=tl.float32))
+    r4_value = r4_value.to(tl.float32)
+    r4_value = tl.broadcast_to(r4_value, [$(8192)])
+    tl.store($(vrsqrt_ptr) + r4_z, r4_value)
+  }
+
+def original5 : ComputeKernel :=
+  let input1_ptr : RegionName := "input1"
+  let vto_copy_ptr : RegionName := "vto_copy"
+  let vmm_ptr : RegionName := "vmm"
+  triton {
+    r5_row = tl.arange($(8192))
+    r5_col = tl.arange($(8))
+    r5_lane = tl.arange($(8192))
+    r5_left = tl.load($(vto_copy_ptr) + ((((((r5_row[:, None] * $(8192)) + r5_lane[None, :]) / $(33554432)) % $(2)) * $(33554432)) + (((((r5_row[:, None] * $(8192)) + r5_lane[None, :]) / $(8192)) % $(4096)) * $(8192)) + (((r5_row[:, None] * $(8192)) + r5_lane[None, :]) % $(8192))), dtype=tl.float32)
+    r5_right = tl.load($(input1_ptr) + (((r5_col[None, :] % $(8)) * $(8192)) + (r5_lane[:, None] % $(8192))), dtype=tl.float32)
+    r5_value = tl.dot(r5_left, r5_right)
+    r5_value = r5_value.to(tl.float32)
+    tl.store($(vmm_ptr) + ((r5_row[:, None] * $(8)) + r5_col[None, :]), r5_value)
+  }
+
+def original6 : ComputeKernel :=
+  let vrsqrt_ptr : RegionName := "vrsqrt"
+  let vmm_ptr : RegionName := "vmm"
+  let vmul_ptr : RegionName := "vmul"
+  triton {
+    r6_z = tl.arange($(65536))
+    r6_value = (tl.load($(vmm_ptr) + ((((r6_z / $(32768)) % $(2)) * $(32768)) + (((r6_z / $(8)) % $(4096)) * $(8)) + (r6_z % $(8))), dtype=tl.float32) * tl.load($(vrsqrt_ptr) + ((((r6_z / $(32768)) % $(2)) * $(4096)) + ((r6_z / $(8)) % $(4096))), dtype=tl.float32))
+    r6_value = r6_value.to(tl.float32)
+    r6_value = tl.broadcast_to(r6_value, [$(65536)])
+    tl.store($(vmul_ptr) + r6_z, r6_value)
+  }
+
+def original7 : ComputeKernel :=
+  let input2_ptr : RegionName := "input2"
+  let vmul_ptr : RegionName := "vmul"
+  let vmul_1_ptr : RegionName := "vmul_1"
+  triton {
+    r7_z = tl.arange($(32768))
+    r7_value = (tl.load($(vmul_ptr) + ((((r7_z / $(16384)) % $(2)) * $(32768)) + (((r7_z / $(4)) % $(4096)) * $(8)) + (r7_z % $(4))), dtype=tl.float32) * tl.load($(input2_ptr) + $(0), dtype=tl.float32))
+    r7_value = r7_value.to(tl.float32)
+    r7_value = tl.broadcast_to(r7_value, [$(32768)])
+    tl.store($(vmul_1_ptr) + r7_z, r7_value)
+  }
+
+def original8 : ComputeKernel :=
+  let input3_ptr : RegionName := "input3"
+  let vmul_1_ptr : RegionName := "vmul_1"
+  let vadd_1_ptr : RegionName := "vadd_1"
+  triton {
+    r8_z = tl.arange($(32768))
+    r8_value = (tl.load($(vmul_1_ptr) + ((((r8_z / $(16384)) % $(2)) * $(16384)) + (((r8_z / $(4)) % $(4096)) * $(4)) + (r8_z % $(4))), dtype=tl.float32) + tl.load($(input3_ptr) + (r8_z % $(4)), dtype=tl.float32))
+    r8_value = r8_value.to(tl.float32)
+    r8_value = tl.broadcast_to(r8_value, [$(32768)])
+    tl.store($(vadd_1_ptr) + r8_z, r8_value)
+  }
+
+def original9 : ComputeKernel :=
+  let vadd_1_ptr : RegionName := "vadd_1"
+  let vsigmoid_ptr : RegionName := "vsigmoid"
+  triton {
+    r9_z = tl.arange($(32768))
+    r9_value = tl.sigmoid(tl.load($(vadd_1_ptr) + ((((r9_z / $(16384)) % $(2)) * $(16384)) + (((r9_z / $(4)) % $(4096)) * $(4)) + (r9_z % $(4))), dtype=tl.float32))
+    r9_value = r9_value.to(tl.float32)
+    r9_value = tl.broadcast_to(r9_value, [$(32768)])
+    tl.store($(vsigmoid_ptr) + r9_z, r9_value)
+  }
+
+def original10 : ComputeKernel :=
+  let vsigmoid_ptr : RegionName := "vsigmoid"
+  let vadd_2_ptr : RegionName := "vadd_2"
+  triton {
+    r10_z = tl.arange($(32768))
+    r10_value = (tl.load($(vsigmoid_ptr) + ((((r10_z / $(16384)) % $(2)) * $(16384)) + (((r10_z / $(4)) % $(4096)) * $(4)) + (r10_z % $(4))), dtype=tl.float32) + 0.000001)
+    r10_value = r10_value.to(tl.float32)
+    r10_value = tl.broadcast_to(r10_value, [$(32768)])
+    tl.store($(vadd_2_ptr) + r10_z, r10_value)
+  }
+
+def original11 : ComputeKernel :=
+  let vto_copy_ptr : RegionName := "vto_copy"
+  let vadd_2_ptr : RegionName := "vadd_2"
+  let vmul_4_ptr : RegionName := "vmul_4"
+  triton {
+    r11_z = tl.arange($(67108864))
+    r11_value = (tl.load($(vadd_2_ptr) + ((((r11_z / $(33554432)) % $(2)) * $(16384)) + (((r11_z / $(8192)) % $(4096)) * $(4)) + ((r11_z / $(2048)) % $(4))), dtype=tl.float32) * tl.load($(vto_copy_ptr) + ((((r11_z / $(33554432)) % $(2)) * $(33554432)) + (((r11_z / $(8192)) % $(4096)) * $(8192)) + (((r11_z / $(2048)) % $(4)) * $(2048)) + (r11_z % $(2048))), dtype=tl.float32))
+    r11_value = r11_value.to(tl.float32)
+    r11_value = tl.broadcast_to(r11_value, [$(67108864)])
+    tl.store($(vmul_4_ptr) + r11_z, r11_value)
+  }
+
+def original12 : ComputeKernel :=
+  let vmul_4_ptr : RegionName := "vmul_4"
+  let vsum_1_ptr : RegionName := "vsum_1"
+  triton {
+    r12_z = tl.arange($(16777216))
+    r12_lane = tl.arange($(4))
+    r12_value = tl.sum(tl.load($(vmul_4_ptr) + ((((r12_z[:, None] / $(8388608)) % $(2)) * $(33554432)) + (((r12_z[:, None] / $(2048)) % $(4096)) * $(8192)) + (r12_lane[None, :] * $(2048)) + (r12_z[:, None] % $(2048))), dtype=tl.float32), axis=1)
+    r12_value = r12_value.to(tl.float32)
+    r12_value = tl.broadcast_to(r12_value, [$(16777216)])
+    tl.store($(vsum_1_ptr) + r12_z, r12_value)
+  }
+
+def original13 : ComputeKernel :=
+  let vsum_1_ptr : RegionName := "vsum_1"
+  let vto_copy_1_ptr : RegionName := "vto_copy_1"
+  triton {
+    r13_z = tl.arange($(16777216))
+    r13_value = tl.load($(vsum_1_ptr) + ((((r13_z / $(8388608)) % $(2)) * $(8388608)) + (((r13_z / $(2048)) % $(4096)) * $(2048)) + (r13_z % $(2048))), dtype=tl.float32)
+    r13_value = r13_value.to(tl.bfloat16)
+    r13_value = tl.broadcast_to(r13_value, [$(16777216)])
+    tl.store($(vto_copy_1_ptr) + r13_z, r13_value)
+  }
+
+def original14 : ComputeKernel :=
+  let out_ptr : RegionName := "out"
+  let vto_copy_1_ptr : RegionName := "vto_copy_1"
+  triton {
+    z = tl.arange($(16777216))
+    value = tl.load($(vto_copy_1_ptr) + ((((z / $(8388608)) % $(2)) * $(8388608)) + (((z / $(2048)) % $(4096)) * $(2048)) + (z % $(2048))), dtype=tl.bfloat16)
+    value = tl.broadcast_to(value, [$(16777216)])
+    tl.store($(out_ptr) + z, value)
+  }
+
+theorem original_source :
+    VeriTile.Bench.PretrainKernels.local_fused_hc_pre_y_fwd.Kernels.original.surfaceBody =
+    original0.surfaceBody ++
+    original1.surfaceBody ++
+    original2.surfaceBody ++
+    original3.surfaceBody ++
+    original4.surfaceBody ++
+    original5.surfaceBody ++
+    original6.surfaceBody ++
+    original7.surfaceBody ++
+    original8.surfaceBody ++
+    original9.surfaceBody ++
+    original10.surfaceBody ++
+    original11.surfaceBody ++
+    original12.surfaceBody ++
+    original13.surfaceBody ++
+    original14.surfaceBody := rfl
+
+#axiomsClean original_source
+
+def candidate0 : ComputeKernel :=
+  let input0_ptr : RegionName := "input0"
+  let candidate_vto_copy_ptr : RegionName := "candidate_vto_copy"
+  triton {
+    r0_z = tl.arange($(67108864))
+    r0_value = tl.load($(input0_ptr) + ((((r0_z / $(33554432)) % $(2)) * $(33554432)) + (((r0_z / $(8192)) % $(4096)) * $(8192)) + (((((((r0_z / $(33554432)) % $(2)) * $(33554432)) + (((r0_z / $(8192)) % $(4096)) * $(8192)) + (r0_z % $(8192))) / $(2048)) % $(4)) * $(2048)) + (((((r0_z / $(33554432)) % $(2)) * $(33554432)) + (((r0_z / $(8192)) % $(4096)) * $(8192)) + (r0_z % $(8192))) % $(2048))), dtype=tl.bfloat16)
+    r0_value = r0_value.to(tl.float32)
+    r0_value = tl.broadcast_to(r0_value, [$(67108864)])
+    tl.store($(candidate_vto_copy_ptr) + r0_z, r0_value)
+  }
+
+def candidate1 : ComputeKernel :=
+  let candidate_vto_copy_ptr : RegionName := "candidate_vto_copy"
+  let candidate_vpow_1_ptr : RegionName := "candidate_vpow_1"
+  triton {
+    r1_z = tl.arange($(67108864))
+    r1_value = ((tl.load($(candidate_vto_copy_ptr) + ((((r1_z / $(33554432)) % $(2)) * $(33554432)) + (((r1_z / $(8192)) % $(4096)) * $(8192)) + (r1_z % $(8192))), dtype=tl.float32)) * (tl.load($(candidate_vto_copy_ptr) + ((((r1_z / $(33554432)) % $(2)) * $(33554432)) + (((r1_z / $(8192)) % $(4096)) * $(8192)) + (r1_z % $(8192))), dtype=tl.float32)))
+    r1_value = r1_value.to(tl.float32)
+    r1_value = tl.broadcast_to(r1_value, [$(67108864)])
+    tl.store($(candidate_vpow_1_ptr) + r1_z, r1_value)
+  }
+
+def candidate2 : ComputeKernel :=
+  let candidate_vpow_1_ptr : RegionName := "candidate_vpow_1"
+  let candidate_vmean_ptr : RegionName := "candidate_vmean"
+  triton {
+    r2_z = tl.arange($(8192))
+    r2_lane = tl.arange($(8192))
+    r2_value = (tl.sum(tl.load($(candidate_vpow_1_ptr) + ((((r2_z[:, None] / $(4096)) % $(2)) * $(33554432)) + ((r2_z[:, None] % $(4096)) * $(8192)) + r2_lane[None, :]), dtype=tl.float32), axis=1) / 8192.0)
+    r2_value = r2_value.to(tl.float32)
+    r2_value = tl.broadcast_to(r2_value, [$(8192)])
+    tl.store($(candidate_vmean_ptr) + r2_z, r2_value)
+  }
+
+def candidate3 : ComputeKernel :=
+  let candidate_vmean_ptr : RegionName := "candidate_vmean"
+  let candidate_vadd_ptr : RegionName := "candidate_vadd"
+  triton {
+    r3_z = tl.arange($(8192))
+    r3_value = (tl.load($(candidate_vmean_ptr) + ((((r3_z / $(4096)) % $(2)) * $(4096)) + (r3_z % $(4096))), dtype=tl.float32) + 0.000001)
+    r3_value = r3_value.to(tl.float32)
+    r3_value = tl.broadcast_to(r3_value, [$(8192)])
+    tl.store($(candidate_vadd_ptr) + r3_z, r3_value)
+  }
+
+def candidate4 : ComputeKernel :=
+  let candidate_vadd_ptr : RegionName := "candidate_vadd"
+  let candidate_vrsqrt_ptr : RegionName := "candidate_vrsqrt"
+  triton {
+    r4_z = tl.arange($(8192))
+    r4_value = tl.rsqrt(tl.load($(candidate_vadd_ptr) + ((((r4_z / $(4096)) % $(2)) * $(4096)) + (r4_z % $(4096))), dtype=tl.float32))
+    r4_value = r4_value.to(tl.float32)
+    r4_value = tl.broadcast_to(r4_value, [$(8192)])
+    tl.store($(candidate_vrsqrt_ptr) + r4_z, r4_value)
+  }
+
+def candidate5 : ComputeKernel :=
+  let input1_ptr : RegionName := "input1"
+  let candidate_vto_copy_ptr : RegionName := "candidate_vto_copy"
+  let candidate_vmm_ptr : RegionName := "candidate_vmm"
+  triton {
+    r5_row = tl.arange($(8192))
+    r5_col = tl.arange($(8))
+    r5_lane = tl.arange($(8192))
+    r5_left = tl.load($(candidate_vto_copy_ptr) + ((((((r5_row[:, None] * $(8192)) + r5_lane[None, :]) / $(33554432)) % $(2)) * $(33554432)) + (((((r5_row[:, None] * $(8192)) + r5_lane[None, :]) / $(8192)) % $(4096)) * $(8192)) + (((r5_row[:, None] * $(8192)) + r5_lane[None, :]) % $(8192))), dtype=tl.float32)
+    r5_right = tl.load($(input1_ptr) + (((r5_col[None, :] % $(8)) * $(8192)) + (r5_lane[:, None] % $(8192))), dtype=tl.float32)
+    r5_value = tl.dot(r5_left, r5_right)
+    r5_value = r5_value.to(tl.float32)
+    tl.store($(candidate_vmm_ptr) + ((r5_row[:, None] * $(8)) + r5_col[None, :]), r5_value)
+  }
+
+def candidate6 : ComputeKernel :=
+  let candidate_vrsqrt_ptr : RegionName := "candidate_vrsqrt"
+  let candidate_vmm_ptr : RegionName := "candidate_vmm"
+  let candidate_vmul_ptr : RegionName := "candidate_vmul"
+  triton {
+    r6_z = tl.arange($(65536))
+    r6_value = (tl.load($(candidate_vmm_ptr) + ((((r6_z / $(32768)) % $(2)) * $(32768)) + (((r6_z / $(8)) % $(4096)) * $(8)) + (r6_z % $(8))), dtype=tl.float32) * tl.load($(candidate_vrsqrt_ptr) + ((((r6_z / $(32768)) % $(2)) * $(4096)) + ((r6_z / $(8)) % $(4096))), dtype=tl.float32))
+    r6_value = r6_value.to(tl.float32)
+    r6_value = tl.broadcast_to(r6_value, [$(65536)])
+    tl.store($(candidate_vmul_ptr) + r6_z, r6_value)
+  }
+
+def candidate7 : ComputeKernel :=
+  let input2_ptr : RegionName := "input2"
+  let candidate_vmul_ptr : RegionName := "candidate_vmul"
+  let candidate_vmul_1_ptr : RegionName := "candidate_vmul_1"
+  triton {
+    r7_z = tl.arange($(32768))
+    r7_value = (tl.load($(candidate_vmul_ptr) + ((((r7_z / $(16384)) % $(2)) * $(32768)) + (((r7_z / $(4)) % $(4096)) * $(8)) + (r7_z % $(4))), dtype=tl.float32) * tl.load($(input2_ptr) + $(0), dtype=tl.float32))
+    r7_value = r7_value.to(tl.float32)
+    r7_value = tl.broadcast_to(r7_value, [$(32768)])
+    tl.store($(candidate_vmul_1_ptr) + r7_z, r7_value)
+  }
+
+def candidate8 : ComputeKernel :=
+  let input3_ptr : RegionName := "input3"
+  let candidate_vmul_1_ptr : RegionName := "candidate_vmul_1"
+  let candidate_vadd_1_ptr : RegionName := "candidate_vadd_1"
+  triton {
+    r8_z = tl.arange($(32768))
+    r8_value = (tl.load($(candidate_vmul_1_ptr) + ((((r8_z / $(16384)) % $(2)) * $(16384)) + (((r8_z / $(4)) % $(4096)) * $(4)) + (r8_z % $(4))), dtype=tl.float32) + tl.load($(input3_ptr) + (r8_z % $(4)), dtype=tl.float32))
+    r8_value = r8_value.to(tl.float32)
+    r8_value = tl.broadcast_to(r8_value, [$(32768)])
+    tl.store($(candidate_vadd_1_ptr) + r8_z, r8_value)
+  }
+
+def candidate9 : ComputeKernel :=
+  let candidate_vadd_1_ptr : RegionName := "candidate_vadd_1"
+  let candidate_vsigmoid_ptr : RegionName := "candidate_vsigmoid"
+  triton {
+    r9_z = tl.arange($(32768))
+    r9_value = tl.sigmoid(tl.load($(candidate_vadd_1_ptr) + ((((r9_z / $(16384)) % $(2)) * $(16384)) + (((r9_z / $(4)) % $(4096)) * $(4)) + (r9_z % $(4))), dtype=tl.float32))
+    r9_value = r9_value.to(tl.float32)
+    r9_value = tl.broadcast_to(r9_value, [$(32768)])
+    tl.store($(candidate_vsigmoid_ptr) + r9_z, r9_value)
+  }
+
+def candidate10 : ComputeKernel :=
+  let candidate_vsigmoid_ptr : RegionName := "candidate_vsigmoid"
+  let candidate_vadd_2_ptr : RegionName := "candidate_vadd_2"
+  triton {
+    r10_z = tl.arange($(32768))
+    r10_value = (tl.load($(candidate_vsigmoid_ptr) + ((((r10_z / $(16384)) % $(2)) * $(16384)) + (((r10_z / $(4)) % $(4096)) * $(4)) + (r10_z % $(4))), dtype=tl.float32) + 0.000001)
+    r10_value = r10_value.to(tl.float32)
+    r10_value = tl.broadcast_to(r10_value, [$(32768)])
+    tl.store($(candidate_vadd_2_ptr) + r10_z, r10_value)
+  }
+
+def candidate11 : ComputeKernel :=
+  let candidate_vto_copy_ptr : RegionName := "candidate_vto_copy"
+  let candidate_vadd_2_ptr : RegionName := "candidate_vadd_2"
+  let candidate_vmul_4_ptr : RegionName := "candidate_vmul_4"
+  triton {
+    r11_z = tl.arange($(67108864))
+    r11_value = (tl.load($(candidate_vadd_2_ptr) + ((((r11_z / $(33554432)) % $(2)) * $(16384)) + (((r11_z / $(8192)) % $(4096)) * $(4)) + ((r11_z / $(2048)) % $(4))), dtype=tl.float32) * tl.load($(candidate_vto_copy_ptr) + ((((r11_z / $(33554432)) % $(2)) * $(33554432)) + (((r11_z / $(8192)) % $(4096)) * $(8192)) + (((r11_z / $(2048)) % $(4)) * $(2048)) + (r11_z % $(2048))), dtype=tl.float32))
+    r11_value = r11_value.to(tl.float32)
+    r11_value = tl.broadcast_to(r11_value, [$(67108864)])
+    tl.store($(candidate_vmul_4_ptr) + r11_z, r11_value)
+  }
+
+def candidate12 : ComputeKernel :=
+  let candidate_vmul_4_ptr : RegionName := "candidate_vmul_4"
+  let candidate_vsum_1_ptr : RegionName := "candidate_vsum_1"
+  triton {
+    r12_z = tl.arange($(16777216))
+    r12_lane = tl.arange($(4))
+    r12_value = tl.sum(tl.load($(candidate_vmul_4_ptr) + ((((r12_z[:, None] / $(8388608)) % $(2)) * $(33554432)) + (((r12_z[:, None] / $(2048)) % $(4096)) * $(8192)) + (r12_lane[None, :] * $(2048)) + (r12_z[:, None] % $(2048))), dtype=tl.float32), axis=1)
+    r12_value = r12_value.to(tl.float32)
+    r12_value = tl.broadcast_to(r12_value, [$(16777216)])
+    tl.store($(candidate_vsum_1_ptr) + r12_z, r12_value)
+  }
+
+def candidate13 : ComputeKernel :=
+  let candidate_vsum_1_ptr : RegionName := "candidate_vsum_1"
+  let candidate_vto_copy_1_ptr : RegionName := "candidate_vto_copy_1"
+  triton {
+    r13_z = tl.arange($(16777216))
+    r13_value = tl.load($(candidate_vsum_1_ptr) + ((((r13_z / $(8388608)) % $(2)) * $(8388608)) + (((r13_z / $(2048)) % $(4096)) * $(2048)) + (r13_z % $(2048))), dtype=tl.float32)
+    r13_value = r13_value.to(tl.bfloat16)
+    r13_value = tl.broadcast_to(r13_value, [$(16777216)])
+    tl.store($(candidate_vto_copy_1_ptr) + r13_z, r13_value)
+  }
+
+def candidate14 : ComputeKernel :=
+  let out_ptr : RegionName := "out"
+  let candidate_vto_copy_1_ptr : RegionName := "candidate_vto_copy_1"
+  triton {
+    z = tl.arange($(16777216))
+    value = tl.load($(candidate_vto_copy_1_ptr) + ((((z / $(8388608)) % $(2)) * $(8388608)) + (((z / $(2048)) % $(4096)) * $(2048)) + (z % $(2048))), dtype=tl.bfloat16)
+    value = tl.broadcast_to(value, [$(16777216)])
+    tl.store($(out_ptr) + z, value)
+  }
+
+theorem candidate_source :
+    VeriTile.Bench.PretrainKernels.local_fused_hc_pre_y_fwd.Kernels.candidate.surfaceBody =
+    candidate0.surfaceBody ++
+    candidate1.surfaceBody ++
+    candidate2.surfaceBody ++
+    candidate3.surfaceBody ++
+    candidate4.surfaceBody ++
+    candidate5.surfaceBody ++
+    candidate6.surfaceBody ++
+    candidate7.surfaceBody ++
+    candidate8.surfaceBody ++
+    candidate9.surfaceBody ++
+    candidate10.surfaceBody ++
+    candidate11.surfaceBody ++
+    candidate12.surfaceBody ++
+    candidate13.surfaceBody ++
+    candidate14.surfaceBody := rfl
+
+#axiomsClean candidate_source
+
+end
+end VeriTile.Triton.FP.FA4NativeNorm.HCPreYFwd

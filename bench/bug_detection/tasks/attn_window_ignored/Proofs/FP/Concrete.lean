@@ -1,0 +1,84 @@
+import bench.bug_detection.tasks.attn_window_ignored.Proofs.FP.GenericFrames
+import bench.bug_detection.tasks.attn_window_ignored.Proofs.FP.WitnessValues
+import bench.bug_detection.tasks.ben_mask_add_vs_fill.Proofs.FP.Profile
+import bench.bug_detection.tasks.ben_mask_add_vs_fill.Proofs.FP.DotWords
+namespace VeriTile.Bench.BugDetection.attn_window_ignored.SourceGraph
+open VeriTile.Bench.BugDetection.ben_mask_add_vs_fill.SourceGraph
+open VeriTile Triton FP.Structural
+noncomputable section
+set_option maxRecDepth 10000
+set_option maxHeartbeats 6000000
+set_option linter.unusedSimpArgs false
+
+def dotOracle (rest : Algebra Carrier) : Generic.DotOracle :=
+  fun a b=>VeriTile.Bench.PretrainKernels.local_triton_router_cast.SourceGraph.Graph.values
+    (dotScalar rest) .bf16 .bf16 [] a b
+
+theorem dot_support (rest : Algebra Carrier) : Generic.DotSupport (model rest) (dotOracle rest) := by
+  intro p m k n a b
+  exact dot_supported rest p a b
+
+theorem original_instance : VeriTile.Bench.BugDetection.attn_window_ignored.Kernels.original=
+    Generic.source Bool.false 16 16 128 := by rfl
+theorem candidate_instance : VeriTile.Bench.BugDetection.attn_window_ignored.Kernels.candidate=
+    Generic.source Bool.true 16 16 128 := by rfl
+
+theorem qk_dot (rest : Algebra Carrier) (col : Fin 16) :
+    dotOracle rest (Generic.qValues witnessState.mem 16 128 0) (Generic.kValues witnessState.mem 16 128 0)
+      ((8 : Fin 16),col,PUnit.unit)=value32 zero32 := by
+  have left : ∀ k : Fin 128, Generic.qValues witnessState.mem 16 128 0 ((8 : Fin 16),k,PUnit.unit)=value16 zero16 := by
+    intro k
+    simpa only [Generic.qValues,Nat.zero_mul,Nat.zero_add] using q_zero (8 : Fin 16) k
+  have right : ∀ k : Fin 128, Generic.kValues witnessState.mem 16 128 0 (k,col,PUnit.unit)=value16 zero16 := by
+    intro k
+    simpa only [Generic.kValues,Nat.zero_mul,Nat.zero_add] using key_zero col k
+  have graph:=ordered_words rest (Generic.qValues witnessState.mem 16 128 0) (Generic.kValues witnessState.mem 16 128 0)
+    (8 : Fin 16) col (fun _=>zero16) (fun _=>zero16) left right
+  exact graph.trans (congrArg value32 (dot_zero 128))
+
+@[simp] theorem value16_first (x : FP.Value .bf16) : (value16 x).1=x := rfl
+@[simp] theorem value32_second (x : FP.Value .fp32) : (value32 x).2=x := rfl
+theorem neg_inf (rest : Algebra Carrier) : (model rest).negInf=value32 inf32 := rfl
+theorem zero_add_inf : FP.add .ieeeValue zero32 inf32=inf32 := by decide +kernel
+
+theorem scores_zero (rest : Algebra Carrier) (fill : Bool) (j : Fin 16) :
+    Generic.scores (model rest) (dotOracle rest) (dot_support rest) fill witnessState.mem 16 128 0
+      ((8 : Fin 16),j,PUnit.unit)=value32 (scoreWord fill j) := by
+  have scaleSame : Generic.scale (model rest) (dotOracle rest) (dot_support rest)=VeriTile.Bench.BugDetection.ben_mask_add_vs_fill.SourceGraph.scale rest := rfl
+  have graph:=qk_dot rest j
+  simp only [Generic.scores,Generic.dotValues,graph]
+  have row : (8 : Fin 16).val = 8 := rfl
+  simp only [row]
+  have blocked : (8 < j.val ∨ (fill = Bool.false ∧ j.val + 8 ≤ 8)) ↔ ¬ visible fill j := by
+    cases fill <;> simp [visible] <;> omega
+  rw [scaleSame]
+  have zeroScaled :
+      (model rest).binary (some .fp32) .real .mul
+        ((model rest).cast (some .fp32) .bf16 .real
+          ((model rest).cast none .fp32 .bf16 (value32 zero32)))
+        (VeriTile.Bench.BugDetection.ben_mask_add_vs_fill.SourceGraph.scale rest) = value32 zero32 := by
+    rw [scale_exact]
+    change value32 (FP.mul .ieeeValue
+      (FP.cast .fp32 .ieeeValue (FP.cast .bf16 .ieeeValue zero32)) scaleWord) = _
+    exact congrArg value32 (by decide +kernel)
+  rw [zeroScaled, literal_zero, neg_inf]
+  by_cases hit : visible fill j
+  · have miss : ¬ (8 < j.val ∨ (fill = Bool.false ∧ j.val + 8 ≤ 8)) := fun h => blocked.mp h hit
+    simp only [miss, ↓reduceIte, scoreWord, hit]
+    change value32 (FP.add .ieeeValue zero32 zero32) = _
+    exact congrArg value32 zero_add_zero
+  · have miss := blocked.mpr hit
+    simp only [miss, ↓reduceIte, scoreWord, hit]
+    change value32 (FP.add .ieeeValue zero32 inf32) = _
+    exact congrArg value32 zero_add_inf
+#axiomsClean dot_support
+#axiomsClean original_instance
+#axiomsClean candidate_instance
+#axiomsClean qk_dot
+#axiomsClean value16_first
+#axiomsClean value32_second
+#axiomsClean neg_inf
+#axiomsClean zero_add_inf
+#axiomsClean scores_zero
+end
+end VeriTile.Bench.BugDetection.attn_window_ignored.SourceGraph

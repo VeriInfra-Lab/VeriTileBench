@@ -1,0 +1,158 @@
+import bench.pretrain_kernels.tasks.local_mla_fa4_te_rope_cp_absorb_wgrad.Proofs.FP.WritingLoop
+import bench.pretrain_kernels.tasks.local_mla_fa4_nonabsorb_fwd.Proofs.FP.CandidateSource
+import bench.pretrain_kernels.tasks.local_mla_fa4_nonabsorb_fwd.Proofs.FP.Model
+import bench.pretrain_kernels.tasks.local_mla_fa4_nonabsorb_native_norm_fwd.Proofs.FP.MemoryPairs
+import bench.support.FP.DenseTile
+
+namespace VeriTile.Triton.FP.NonAbsorbWideScore
+open VeriTile Triton FP.Structural
+open VeriTile.Triton.FP.PermutePair (Word)
+open VeriTile.Triton.FP.StableTopKScratch (Trace)
+noncomputable section
+set_option maxRecDepth 20000
+set_option maxHeartbeats 19000000
+set_option linter.unusedSimpArgs false
+set_option linter.unusedVariables false
+set_option linter.unusedTactic false
+set_option linter.unreachableTactic false
+
+attribute [local irreducible] List.finRange TileShape.allIndices
+attribute [local irreducible] VeriTile.Bench.PretrainKernels.local_triton_router_cast.SourceGraph.Graph.values
+
+def widthCandidate63 (rows cols : Nat) : ComputeKernel :=
+  let candidate_vbmm_1_ptr : RegionName := "candidate_vbmm_1"
+  let candidate_vto_copy_22_ptr : RegionName := "candidate_vto_copy_22"
+  let candidate_vbmm_3_ptr : RegionName := "candidate_vbmm_3"
+  triton {
+    r63_row = tl.arange($(rows))
+    r63_col = tl.arange($(cols))
+    r63_lane = tl.arange($(128))
+    for r63_group in range($(8)) {
+      r63_left = tl.load($(candidate_vto_copy_22_ptr) + (((((((r63_group % $(8)) * $(16384)) + (r63_row[:, None] * $(128)) + r63_lane[None, :]) / $(16384)) % $(8)) * $(16384)) + ((((((r63_group % $(8)) * $(16384)) + (r63_row[:, None] * $(128)) + r63_lane[None, :]) / $(128)) % $(128)) * $(128)) + ((((r63_group % $(8)) * $(16384)) + (r63_row[:, None] * $(128)) + r63_lane[None, :]) % $(128))), dtype=tl.bfloat16)
+      r63_right = tl.load($(candidate_vbmm_1_ptr) + (((((((r63_group % $(8)) * $(16384)) + (r63_lane[:, None] * $(128)) + r63_col[None, :]) / $(128)) % $(128)) * $(1024)) + ((((((r63_group % $(8)) * $(16384)) + (r63_lane[:, None] * $(128)) + r63_col[None, :]) / $(16384)) % $(8)) * $(128)) + ((((r63_group % $(8)) * $(16384)) + (r63_lane[:, None] * $(128)) + r63_col[None, :]) % $(128))), dtype=tl.bfloat16)
+      r63_value = tl.dot(r63_left, r63_right)
+      r63_value = r63_value.to(tl.bfloat16)
+      tl.store($(candidate_vbmm_3_ptr) + ((r63_group * $(16384)) + (r63_row[:, None] * $(128)) + r63_col[None, :]), r63_value)
+    }
+  }
+
+theorem widthCandidate63_exact : widthCandidate63 128 128=candidate63 := rfl
+
+def startCandidate63 (rows cols : Nat) := (widthCandidate63 rows cols).surfaceBody.take 3
+
+def bodyCandidate63 (rows cols : Nat) : List ComputeStmt :=
+  match ((widthCandidate63 rows cols).surfaceBody.drop 3).head? with
+  | some (.forRangeDyn _ _ _ _ body) => body
+  | _ => []
+
+theorem splitCandidate63 (rows cols : Nat) :
+    (widthCandidate63 rows cols).surfaceBody = startCandidate63 rows cols ++
+      [.forRangeDyn "r63_group" (.constNat 0) (.constNat 8) (.constNat 1) (bodyCandidate63 rows cols)] := rfl
+
+structure AxesCandidate63 (rows cols : Nat) (s : State Word) : Prop where
+  row : s.regs .nat [rows] "r63_row"=some (fun i=>i.1.val)
+  col : s.regs .nat [cols] "r63_col"=some (fun i=>i.1.val)
+  reduction : s.regs .nat [128] "r63_lane"=some (fun i=>i.1.val)
+
+def prepareCandidate63 (rest : Algebra Word) (rows cols : Nat) (s : State Word) :
+    {t : State Word // run (model rest) (startCandidate63 rows cols) s=some t} := by
+  refine ⟨?_,?_⟩
+  swap
+  simp [startCandidate63,widthCandidate63,ComputeKernel.surfaceBody,run,step,evalExpr,evalComputeOp,evalOp_unfold,
+    State.setReg,numeric,natLe,natLt,numericEq,numericLe,numericLt,bop,store,Region.cast,ComputeDType.eraseDType,
+    Broadcast.leftIndex,Broadcast.rightIndex,TileShape.dropInsertedIndex,Option.bind,State.scatter_regs,
+    integralMod,integralFloorDiv,TileShape.axisDim,ofFloat,toFloat,model,arithmetic,FA4MLA.model,
+    VeriTile.Bench.PretrainKernels.local_triton_router_cast.SourceGraph.Graph.model,
+    VeriTile.Bench.PretrainKernels.local_triton_router_cast.SourceGraph.Graph.scalar]
+  try rfl
+
+theorem preparedCandidate63 (rest : Algebra Word) (rows cols : Nat) (s : State Word) :
+    AxesCandidate63 rows cols (prepareCandidate63 rest rows cols s).val := by
+  constructor <;> simp [prepareCandidate63,State.setReg]
+
+theorem safePrepareCandidate63 (rest : Algebra Word) (rows cols : Nat) (s : State Word) (b : RegionName→Nat) :
+    Safety.traceSafeList (model rest) b (startCandidate63 rows cols) s := by
+  simp [startCandidate63,widthCandidate63,ComputeKernel.surfaceBody,run,step,evalExpr,evalComputeOp,evalOp_unfold,
+    State.setReg,numeric,natLe,natLt,numericEq,numericLe,numericLt,bop,store,Region.cast,ComputeDType.eraseDType,
+    Broadcast.leftIndex,Broadcast.rightIndex,TileShape.dropInsertedIndex,Option.bind,State.scatter_regs,
+    integralMod,integralFloorDiv,TileShape.axisDim,ofFloat,toFloat,model,arithmetic,FA4MLA.model,
+    VeriTile.Bench.PretrainKernels.local_triton_router_cast.SourceGraph.Graph.model,
+    VeriTile.Bench.PretrainKernels.local_triton_router_cast.SourceGraph.Graph.scalar,Safety.traceSafeList,Safety.stepSafe,Safety.safeExpr,Safety.safeCompute,Safety.safeOp.eq_def,
+    Safety.safeAddress,Safety.safeMask,Safety.addressSafe,Safety.maskActive]
+
+def workCandidate63 (rest : Algebra Word) (rows cols : Nat) (s : State Word) (group : Nat) (axes : AxesCandidate63 rows cols s) :
+    {t : State Word // run (model rest) (bodyCandidate63 rows cols) (s.setReg "r63_group" .nat [] (fun _=>group))=some t} := by
+  refine ⟨?_,?_⟩
+  swap
+  simp [bodyCandidate63,widthCandidate63,ComputeKernel.surfaceBody,run,step,evalExpr,evalComputeOp,evalOp_unfold,
+    State.setReg,numeric,natLe,natLt,numericEq,numericLe,numericLt,bop,store,Region.cast,ComputeDType.eraseDType,
+    Broadcast.leftIndex,Broadcast.rightIndex,TileShape.dropInsertedIndex,Option.bind,State.scatter_regs,
+    integralMod,integralFloorDiv,TileShape.axisDim,ofFloat,toFloat,model,arithmetic,FA4MLA.model,
+    VeriTile.Bench.PretrainKernels.local_triton_router_cast.SourceGraph.Graph.model,
+    VeriTile.Bench.PretrainKernels.local_triton_router_cast.SourceGraph.Graph.scalar,axes.row,axes.col,axes.reduction]
+  try rfl
+
+theorem safeWorkCandidate63 (rest : Algebra Word) (rows cols : Nat) (s : State Word) (group : Nat) (axes : AxesCandidate63 rows cols s)
+    (b : RegionName→Nat) (rowsFit : rows≤128) (colsFit : cols≤128) (groupFit : group<8)
+    (source0 : 131072≤b "candidate_vto_copy_22") (source1 : 262144≤b "candidate_vbmm_1") (out : 131072≤b "candidate_vbmm_3") :
+    Safety.traceSafeList (model rest) b (bodyCandidate63 rows cols) (s.setReg "r63_group" .nat [] (fun _=>group)) := by
+  simp [bodyCandidate63,widthCandidate63,ComputeKernel.surfaceBody,run,step,evalExpr,evalComputeOp,evalOp_unfold,
+    State.setReg,numeric,natLe,natLt,numericEq,numericLe,numericLt,bop,store,Region.cast,ComputeDType.eraseDType,
+    Broadcast.leftIndex,Broadcast.rightIndex,TileShape.dropInsertedIndex,Option.bind,State.scatter_regs,
+    integralMod,integralFloorDiv,TileShape.axisDim,ofFloat,toFloat,model,arithmetic,FA4MLA.model,
+    VeriTile.Bench.PretrainKernels.local_triton_router_cast.SourceGraph.Graph.model,
+    VeriTile.Bench.PretrainKernels.local_triton_router_cast.SourceGraph.Graph.scalar,Safety.traceSafeList,Safety.stepSafe,Safety.safeExpr,Safety.safeCompute,Safety.safeOp.eq_def,
+    Safety.safeAddress,Safety.safeMask,Safety.addressSafe,Safety.maskActive,axes.row,axes.col,axes.reduction]
+  repeat' constructor
+  all_goals
+    try intro i
+    try intro j
+    try have hi := i.isLt
+    try have hj := j.isLt
+    first
+    | refine Nat.lt_of_lt_of_le ?_ out
+      first
+      | omega
+      | split <;> omega
+      | simp only [Int.tmod_def] <;> split <;> omega
+    | refine Nat.lt_of_lt_of_le ?_ source0
+      first
+      | omega
+      | split <;> omega
+      | simp only [Int.tmod_def] <;> split <;> omega
+    | refine Nat.lt_of_lt_of_le ?_ source1
+      first
+      | omega
+      | split <;> omega
+      | simp only [Int.tmod_def] <;> split <;> omega
+
+theorem stableAxesCandidate63 (rest : Algebra Word) (rows cols : Nat) (s : State Word) (group : Nat) (axes : AxesCandidate63 rows cols s) :
+    AxesCandidate63 rows cols (workCandidate63 rest rows cols s group axes).val := by
+  constructor <;> simp [workCandidate63,State.setReg,State.scatter_regs,axes.row,axes.col,axes.reduction]
+
+attribute [local irreducible] prepareCandidate63 workCandidate63 in
+theorem phaseCandidate63At (rest : Algebra Word) (rows cols : Nat) (s : State Word) (b : RegionName→Nat)
+    (rowsFit : rows≤128) (colsFit : cols≤128) (source0 : 131072≤b "candidate_vto_copy_22") (source1 : 262144≤b "candidate_vbmm_1") (out : 131072≤b "candidate_vbmm_3") :
+    ∃ t, Trace (model rest) b (widthCandidate63 rows cols).surfaceBody s t := by
+  let init := prepareCandidate63 rest rows cols s
+  have first : Trace (model rest) b (startCandidate63 rows cols) s init.val :=
+    ⟨init.property,safePrepareCandidate63 rest rows cols s b⟩
+  have each (group : Nat) (a : State Word) (inside : group<8) (axes : AxesCandidate63 rows cols a) :
+      ∃ t, Trace (model rest) b (bodyCandidate63 rows cols) (a.setReg "r63_group" .nat [] (fun _=>group)) t ∧ AxesCandidate63 rows cols t := by
+    let work := workCandidate63 rest rows cols a group axes
+    exact ⟨work.val,
+      ⟨work.property,safeWorkCandidate63 rest rows cols a group axes b rowsFit colsFit inside source0 source1 out⟩,
+      stableAxesCandidate63 rest rows cols a group axes⟩
+  obtain ⟨t,body,_⟩ := VeriTile.Triton.FP.FA4Shape.verifiedWritingLoop
+    (model rest) b "r63_group" 8 (bodyCandidate63 rows cols) (AxesCandidate63 rows cols) each init.val (preparedCandidate63 rest rows cols s)
+  rw [splitCandidate63]
+  exact ⟨t,first.concat body⟩
+
+theorem phaseCandidate63 (rest : Algebra Word) (s : State Word) (b : RegionName→Nat)
+    (source0 : 131072≤b "candidate_vto_copy_22") (source1 : 262144≤b "candidate_vbmm_1") (out : 131072≤b "candidate_vbmm_3") :
+    ∃ t, Trace (model rest) b candidate63.surfaceBody s t := by
+  simpa only [widthCandidate63_exact] using phaseCandidate63At rest 128 128 s b (by decide) (by decide) source0 source1 out
+
+#axiomsClean phaseCandidate63
+end
+end VeriTile.Triton.FP.NonAbsorbWideScore
