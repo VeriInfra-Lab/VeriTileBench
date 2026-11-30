@@ -1,0 +1,88 @@
+import bench.pretrain_kernels.tasks.local_fa4_mla_prefill.Proofs.FP.Original4LeftAddress
+import bench.pretrain_kernels.tasks.local_fa4_mla_prefill.Proofs.FP.Original4RightAddress
+import bench.pretrain_kernels.tasks.local_fa4_mla_prefill.Proofs.FP.Original4Dot
+
+namespace VeriTile.Triton.FP.FA4MLA.Prefill
+open VeriTile Triton FP.Structural
+open VeriTile.Triton.FP.PermutePair (Word)
+open VeriTile.Triton.FP.StableTopKScratch (Trace)
+noncomputable section
+set_option maxRecDepth 22000
+set_option maxHeartbeats 18000000
+
+def queryMatrix4 (s : State Word) (g : Nat) : Values Word .bf16 [rows,lanes] :=
+  fun i => (s.mem "vcat" (addressLeft4 g i)).read .bf16
+
+def keyMatrix4 (s : State Word) (g : Nat) : Values Word .bf16 [lanes,cols] :=
+  fun i => (s.mem "vcat_1" (addressRight4 g i)).read .bf16
+
+structure DotStep4 (rest : Algebra Word) (b : RegionName→Nat) (rows cols lanes : Nat)
+    (g : Nat) (s t : State Word) : Prop where
+  trace : Trace (model rest) b (bodyOriginal4 rows cols lanes)
+    (s.setReg "r4_group" .nat [] (fun _=>g)) t
+  axes : AxesOriginal4 rows cols lanes t
+  output : ∀ i : TileIndex [rows,cols], t.mem "vbmm" (dotAddress4 g i) =
+    dotCell4 rest (queryMatrix4 (lanes:=lanes) s g) (keyMatrix4 s g) i
+  frame : ∀ (r : RegionName) i, r ≠ "vbmm" ∨ i < g*16384 ∨ (g+1)*16384 ≤ i → t.mem r i=s.mem r i
+
+attribute [local irreducible] runDot4 in
+theorem original_dot_step4 (rest : Algebra Word) (b : RegionName→Nat) (rows cols lanes : Nat) (s : State Word)
+    (g : Nat) (axes : AxesOriginal4 rows cols lanes s) (rowsFit : rows ≤ 128) (colsFit : cols ≤ 128)
+    (groupFit : g < 16) (qBound : 1179648 ≤ b "vcat") (kBound : 147456 ≤ b "vcat_1")
+    (out : 262144 ≤ b "vbmm") : ∃ t, DotStep4 rest b rows cols lanes g s t := by
+  let initial := s.setReg "r4_group" .nat [] (fun _=>g)
+  have a0 : AxesOriginal4 rows cols lanes initial := by
+    constructor <;> simp [initial,State.setReg,axes.row,axes.col,axes.reduction]
+  have g0 : GroupOriginal4 g initial := by simp [initial,GroupOriginal4,State.setReg]
+  let first := loadLeft4 rows cols lanes initial g
+  have tr0 : Trace (model rest) b (leftOriginal4 rows cols lanes) initial first :=
+    traceLeft4 rest rows cols lanes initial g a0 g0 b qBound
+  have a1 : AxesOriginal4 rows cols lanes first := by
+    constructor <;> simp [first,loadLeft4,State.setReg,a0.row,a0.col,a0.reduction]
+  have g1 : GroupOriginal4 g first := by
+    change first.regs .nat [] "r4_group"=some (fun _=>g)
+    simpa [first,loadLeft4,State.setReg] using g0
+  let both := loadRight4 rows cols lanes first g
+  have tr1 : Trace (model rest) b (rightOriginal4 rows cols lanes) first both :=
+    traceRight4 rest rows cols lanes first g a1 g1 b kBound
+  have a2 : AxesOriginal4 rows cols lanes both := by
+    constructor <;> simp [both,loadRight4,State.setReg,a1.row,a1.col,a1.reduction]
+  have g2 : GroupOriginal4 g both := by
+    change both.regs .nat [] "r4_group"=some (fun _=>g)
+    simpa [both,loadRight4,State.setReg] using g1
+  let left : Values Word .bf16 [rows,lanes] := queryMatrix4 s g
+  let right : Values Word .bf16 [lanes,cols] := keyMatrix4 s g
+  have leftReady : both.regs .bf16 [rows,lanes] "r4_left" = some left := by
+    simp [both,first,loadRight4,loadLeft4,initial,State.setReg,left]
+    rfl
+  have rightReady : both.regs .bf16 [lanes,cols] "r4_right" = some right := by
+    simp [both,first,loadRight4,loadLeft4,initial,State.setReg,right]
+    rfl
+  let t := runDot4 rest rows cols lanes both g a2 g2 left right leftReady rightReady
+  have tr2 : Trace (model rest) b (dotOriginal4 rows cols lanes) both t.val :=
+    ⟨t.property,safeDot4 rest rows cols lanes both g a2 g2 left right leftReady rightReady b rowsFit colsFit groupFit out⟩
+  refine ⟨t.val,?_,dot_axes4 rest rows cols lanes both g a2 g2 left right leftReady rightReady,?_,?_⟩
+  · rw [partsOriginal4]
+    exact tr0.concat (tr1.concat tr2)
+  · intro i
+    exact dot_at4 rest rows cols lanes both g a2 g2 left right leftReady rightReady colsFit i
+  · intro r i exterior
+    have outside : r ≠ "vbmm" ∨ ∀ j : TileIndex [rows,cols],
+        j ∈ TileShape.allIndices [rows,cols] → i ≠ dotAddress4 g j := by
+      rcases exterior with other|lower|higher
+      · exact Or.inl other
+      · right
+        intro j _ equal
+        unfold dotAddress4 at equal
+        omega
+      · right
+        intro j _ equal
+        have hr := j.1.isLt
+        have hc := j.2.1.isLt
+        unfold dotAddress4 at equal
+        omega
+    exact dot_frame4 rest rows cols lanes both g a2 g2 left right leftReady rightReady r i outside
+
+#axiomsClean original_dot_step4
+end
+end VeriTile.Triton.FP.FA4MLA.Prefill

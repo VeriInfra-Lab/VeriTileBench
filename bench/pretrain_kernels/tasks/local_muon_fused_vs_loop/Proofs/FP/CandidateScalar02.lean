@@ -1,0 +1,101 @@
+import bench.pretrain_kernels.tasks.local_muon_fused_vs_loop.Proofs.FP.CandidateInputCopy
+
+namespace VeriTile.Triton.FP.MuonFusedUniform.CandidateScalar02
+
+open VeriTile Triton FP.Structural
+open VeriTile.Triton.FP.PermutePair (Word store16 store32)
+open VeriTile.Bench.PretrainKernels
+open VeriTile.Bench.PretrainKernels.local_muon_bmm_vs_loop
+open VeriTile.Bench.PretrainKernels.local_triton_router_cast.SourceGraph
+
+noncomputable section
+set_option maxRecDepth 18000
+set_option maxHeartbeats 12000000
+set_option linter.unusedSimpArgs false
+attribute [local irreducible] List.finRange TileShape.allIndices
+
+def code (rows cols : Nat) : ComputeKernel :=
+  let candidate_vto_copy_ptr : RegionName := "candidate_vto_copy"
+  let candidate_vto_copy_1_ptr : RegionName := "candidate_vto_copy_1"
+  let candidate_vsub_ptr : RegionName := "candidate_vsub"
+  triton {
+    r2_z = tl.arange($(rows))
+    r2_value = (tl.load($(candidate_vto_copy_ptr) + ((((r2_z / $(35904)) % $(3)) * $(35904)) + (((r2_z / $(cols)) % $(35904/cols)) * $(cols)) + (r2_z % $(cols))), dtype=tl.float32) - tl.load($(candidate_vto_copy_1_ptr) + ((((r2_z / $(35904)) % $(3)) * $(35904)) + (((r2_z / $(cols)) % $(35904/cols)) * $(cols)) + (r2_z % $(cols))), dtype=tl.float32))
+    r2_value = r2_value.to(tl.float32)
+    r2_value = tl.broadcast_to(r2_value, [$(rows)])
+    tl.store($(candidate_vsub_ptr) + r2_z, r2_value)
+  }
+
+theorem narrow_source : (code 107712 136).surfaceBody =
+    local_muon_fused_vs_loop.StageSources.candidateStages[2]! := rfl
+
+theorem wide_source : (code 107712 264).surfaceBody =
+    local_muon_fused_vs_loop_wide.StageSources.candidateStages[2]! := rfl
+
+def execute (rest : Algebra Word) (rows cols : Nat) (s : State Word) :
+    {t : State Word // run (model rest) (code rows cols).surfaceBody s = some t} := by
+  refine ⟨?_,?_⟩
+  swap
+  simp [code, ComputeKernel.surfaceBody, run, step, evalExpr, evalComputeOp, evalOp_unfold,
+    State.setReg, numeric, bop, store, Region.cast, ComputeDType.eraseDType,
+    Broadcast.leftIndex, Broadcast.rightIndex, TileShape.dropInsertedIndex, Option.bind,
+    State.scatter_regs, integralMod, integralFloorDiv, TileShape.axisDim, ofFloat, toFloat]
+  try rfl
+
+theorem safe (rest : Algebra Word) (rows : Nat) (cols : Nat) (layout : cols = 136 ∨ cols = 264)
+    (s : State Word) (b : RegionName → Nat)
+    (read0 : 107712 ≤ b "candidate_vto_copy")
+    (read1 : 107712 ≤ b "candidate_vto_copy_1")
+    (out : rows ≤ b "candidate_vsub") :
+    Safety.traceSafeList (model rest) b (code rows cols).surfaceBody s := by
+  rcases layout with rfl | rfl <;>
+    simp [code, ComputeKernel.surfaceBody, step, evalExpr, evalComputeOp, evalOp_unfold,
+      State.setReg, numeric, bop, store, Region.cast, ComputeDType.eraseDType,
+    Broadcast.leftIndex, Broadcast.rightIndex, TileShape.dropInsertedIndex, Option.bind,
+    State.scatter_regs, integralMod, integralFloorDiv, TileShape.axisDim, ofFloat, toFloat, Safety.traceSafeList, Safety.stepSafe, Safety.safeExpr,
+      Safety.safeCompute, Safety.safeOp.eq_def, Safety.safeAddress, Safety.safeMask,
+      Safety.addressSafe, Safety.maskActive]
+  all_goals repeat' constructor
+  all_goals
+    try intro j
+    try have indexBound := j.isLt
+    first
+    | exact j.isLt.trans_le out
+    | exact Nat.lt_of_lt_of_le (by omega) read0
+    | exact Nat.lt_of_lt_of_le (by omega) read1
+
+theorem frame (rest : Algebra Word) (rows cols : Nat) (s : State Word) (r : RegionName) (i : Nat)
+    (outside : r ≠ "candidate_vsub" ∨ rows ≤ i) :
+    (execute rest rows cols s).val.mem r i = s.mem r i := by
+  simp only [execute]
+  exact DenseRoundtrip.dense_frame rows "candidate_vsub" _ _ r i outside
+
+theorem words (rest : Algebra Word) (rows : Nat) (cols : Nat) (layout : cols = 136 ∨ cols = 264)
+    (s : State Word) (x0 : Word) (x1 : Word)
+    (source0 : ∀ i < 107712, s.mem "candidate_vto_copy" i = Cell.mk .real x0)
+    (source1 : ∀ i < 107712, s.mem "candidate_vto_copy_1" i = Cell.mk .real x1)
+    : ∀ i < rows, (execute rest rows cols s).val.mem "candidate_vsub" i =
+      Cell.mk .real (store32 (FP.sub .ieeeValue x0.f32 x1.f32)) := by
+  intro i inside
+  simp only [execute]
+  rw [PointwiseScratch.dense_at rows "candidate_vsub" _ _ i inside]
+  try simp only [bop, Broadcast.leftIndex, Broadcast.rightIndex, TileShape.dropInsertedIndex,
+    integralMod, integralFloorDiv, numeric, ofFloat, toFloat, Fin.val_mk]
+  rw [source0 _ (CandidateInputCopy.input_address i cols layout),
+      source1 _ (CandidateInputCopy.input_address i cols layout)]
+  try simp only [Cell.read_same]
+  all_goals
+    first
+    | rfl
+    | norm_num [model, ReductionModel.model, Graph.model, Graph.scalar, scalarModel, sourceLiteral,
+        (show FloatDType.real ≠ .bf16 from by decide),
+        (show FloatDType.fp32 ≠ .bf16 from by decide)] <;> rfl
+
+#axiomsClean narrow_source
+#axiomsClean wide_source
+#axiomsClean safe
+#axiomsClean frame
+#axiomsClean words
+
+end
+end VeriTile.Triton.FP.MuonFusedUniform.CandidateScalar02

@@ -1,0 +1,7 @@
+import bench.pretrain_kernels.tasks.local_mla_fa4_absorb_vs_nonabsorb_fwd.Proofs.FP.WitnessInput
+
+namespace VeriTile.Bench.PretrainKernels.local_mla_fa4_absorb_vs_nonabsorb_fwd.BufferBounds
+
+noncomputable abbrev bounds := FPWitness.bounds
+
+end VeriTile.Bench.PretrainKernels.local_mla_fa4_absorb_vs_nonabsorb_fwd.BufferBounds

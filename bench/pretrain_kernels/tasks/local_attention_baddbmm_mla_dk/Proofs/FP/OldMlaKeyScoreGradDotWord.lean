@@ -1,0 +1,52 @@
+import bench.pretrain_kernels.tasks.local_attention_baddbmm_mla_dk.Proofs.FP.OldMlaKeyScoreGradDotExecution
+import bench.pretrain_kernels.tasks.local_attention_baddbmm_mla_dk.Proofs.FP.KeyDotWords
+
+namespace VeriTile.Triton.FP.BaddbmmMask
+open VeriTile Triton FP.Structural
+open VeriTile.Bench.BugDetection.ben_mask_add_vs_fill.SourceGraph
+noncomputable section
+set_option maxRecDepth 24500
+set_option maxHeartbeats 11500000
+
+theorem oldMlaKeyScoreGradDot_first_left (q k : Fin 128) :
+    oldMlaKeyScoreGradDotAddrA 0 q.val k.val=q.val*512+k.val := by
+  have hq:=q.isLt
+  have hk:=k.isLt
+  unfold oldMlaKeyScoreGradDotAddrA
+  omega
+
+theorem oldMlaKeyScoreGradDot_first_right (i k : Fin 128) :
+    oldMlaKeyScoreGradDotAddrB 0 k.val i.val=i.val*128+k.val := by
+  have hi:=i.isLt
+  have hk:=k.isLt
+  unfold oldMlaKeyScoreGradDotAddrB
+  omega
+
+theorem oldMlaKeyScoreGradDot_word (rest : Algebra Carrier) (s : State Carrier) (q key : Fin 128)
+    (upstream : ∀ i, (s.mem "input3" i).read .bf16=value16 (upstreamInput i))
+    (values : ∀ i, (s.mem "input2" i).read .bf16=value16 (valueInput i)) :
+    oldMlaKeyScoreGradDotMatrix Bool.true rest s 0 (q,key,PUnit.unit)=Cell.mk .bf16
+      (value16 (KeyGradient.upstreamBF q key)) := by
+  let left := oldMlaKeyScoreGradDotInputA s 0
+  let right := oldMlaKeyScoreGradDotInputB s 0
+  have dl (j : Fin 128) : left (q,j,PUnit.unit)=value16 (KeyGradient.gradLane (decide (q.val=1)) j) := by
+    change (s.mem "input3" (oldMlaKeyScoreGradDotAddrA 0 q.val j.val)).read .bf16=_
+    rw [oldMlaKeyScoreGradDot_first_left,upstream]
+    have a : q.val*512+j.val=512 ↔ q.val=1 ∧ j.val=0 := by have := j.isLt; omega
+    simp [upstreamInput,KeyGradient.gradLane,a]
+  have dr (j : Fin 128) : right (j,key,PUnit.unit)=value16 (KeyGradient.gradLane (decide (key.val=0)) j) := by
+    change (s.mem "input2" (oldMlaKeyScoreGradDotAddrB 0 j.val key.val)).read .bf16=_
+    rw [oldMlaKeyScoreGradDot_first_right,values]
+    have a : key.val*128+j.val=0 ↔ key.val=0 ∧ j.val=0 := by omega
+    simp [valueInput,KeyGradient.gradLane,a]
+  have raw : oracle rest 128 128 128 left right (q,key,PUnit.unit)=value32 (KeyGradient.upstreamWord q key) :=
+    (ordered_words rest left right q key (KeyGradient.gradLane (decide (q.val=1))) (KeyGradient.gradLane (decide (key.val=0)))
+      dl dr).trans (congrArg value32 (KeyGradient.seed_dot q key))
+  change Cell.mk .bf16 ((profile Bool.true rest).cast none .fp32 .bf16
+    (oracle rest 128 128 128 left right (q,key,PUnit.unit)))=_
+  rw [raw]
+  exact congrArg (Cell.mk .bf16) (congrArg value16 (KeyGradient.narrow_seed q key))
+
+#axiomsClean oldMlaKeyScoreGradDot_word
+end
+end VeriTile.Triton.FP.BaddbmmMask

@@ -1,0 +1,106 @@
+import bench.pretrain_kernels.tasks.local_masked_moe_aux_dx.Proofs.FP.DenseExecution
+import bench.pretrain_kernels.tasks.local_masked_moe_aux_dx.Proofs.FP.PairedNormalization
+
+namespace VeriTile.Bench.PretrainKernels.local_masked_moe_aux_dx.DensePrefix
+open VeriTile Triton FP.Structural
+open VeriTile.Triton.FP.FA4NativeNorm
+open VeriTile.Triton.FP.PermutePair (Word)
+open VeriTile.Triton.FP.StableTopKScratch (Trace)
+open StageSources
+noncomputable section
+set_option maxRecDepth 31000
+set_option maxHeartbeats 30000000
+
+/-- Extents needed by the original and candidate scratch allocations. -/
+structure RemainingCaps (bounds : RegionName → Nat) : Prop where
+  dense : Capacities bounds
+  norm : NormalizationFits bounds
+  out : 512 ≤ bounds "out"
+  literal_nan : 1 ≤ bounds "literal_nan"
+  vge : 32 ≤ bounds "vge"
+  vto_copy : 512 ≤ bounds "vto_copy"
+  vsigmoid : 512 ≤ bounds "vsigmoid"
+  vsum_1 : 32 ≤ bounds "vsum_1"
+  vadd : 32 ≤ bounds "vadd"
+  vdiv : 512 ≤ bounds "vdiv"
+  visnan : 512 ≤ bounds "visnan"
+  vwhere : 512 ≤ bounds "vwhere"
+  vsort_value : 512 ≤ bounds "vsort_value"
+  vsort_index : 512 ≤ bounds "vsort_index"
+  vto_copy_1 : 512 ≤ bounds "vto_copy_1"
+  vscatter : 512 ≤ bounds "vscatter"
+  vto_copy_2 : 512 ≤ bounds "vto_copy_2"
+  vbitwise_not : 32 ≤ bounds "vbitwise_not"
+  vbitwise_and : 512 ≤ bounds "vbitwise_and"
+  vmul : 512 ≤ bounds "vmul"
+  vsum_2 : 16 ≤ bounds "vsum_2"
+  vsum_3 : 1 ≤ bounds "vsum_3"
+  vfloor_divide : 1 ≤ bounds "vfloor_divide"
+  vclamp_min : 1 ≤ bounds "vclamp_min"
+  vsum_4 : 16 ≤ bounds "vsum_4"
+  vmul_1 : 16 ≤ bounds "vmul_1"
+  vsum_5 : 1 ≤ bounds "vsum_5"
+  vmul_2 : 1 ≤ bounds "vmul_2"
+  vmul_3 : 1 ≤ bounds "vmul_3"
+  vreciprocal : 1 ≤ bounds "vreciprocal"
+  vmul_4 : 1 ≤ bounds "vmul_4"
+  vmul_5 : 1 ≤ bounds "vmul_5"
+  vmul_6 : 1 ≤ bounds "vmul_6"
+  vmul_7 : 16 ≤ bounds "vmul_7"
+  vmul_8 : 512 ≤ bounds "vmul_8"
+  vdiv_1 : 512 ≤ bounds "vdiv_1"
+  vdiv_2 : 512 ≤ bounds "vdiv_2"
+  vneg : 512 ≤ bounds "vneg"
+  vmul_9 : 512 ≤ bounds "vmul_9"
+  vdiv_3 : 512 ≤ bounds "vdiv_3"
+  vsum_6 : 32 ≤ bounds "vsum_6"
+  vadd_1 : 512 ≤ bounds "vadd_1"
+  vsigmoid_backward : 512 ≤ bounds "vsigmoid_backward"
+  vto_copy_3 : 512 ≤ bounds "vto_copy_3"
+  candidate_literal_nan : 1 ≤ bounds "candidate_literal_nan"
+  candidate_vge : 32 ≤ bounds "candidate_vge"
+  candidate_vto_copy : 512 ≤ bounds "candidate_vto_copy"
+  candidate_vsigmoid : 512 ≤ bounds "candidate_vsigmoid"
+  candidate_vsum_1 : 32 ≤ bounds "candidate_vsum_1"
+  candidate_vadd : 32 ≤ bounds "candidate_vadd"
+  candidate_vdiv : 512 ≤ bounds "candidate_vdiv"
+  candidate_visnan : 512 ≤ bounds "candidate_visnan"
+  candidate_vwhere : 512 ≤ bounds "candidate_vwhere"
+  candidate_vsort_value : 512 ≤ bounds "candidate_vsort_value"
+  candidate_vsort_index : 512 ≤ bounds "candidate_vsort_index"
+  candidate_vto_copy_1 : 512 ≤ bounds "candidate_vto_copy_1"
+  candidate_vscatter : 512 ≤ bounds "candidate_vscatter"
+  candidate_vto_copy_2 : 512 ≤ bounds "candidate_vto_copy_2"
+  candidate_vbitwise_not : 32 ≤ bounds "candidate_vbitwise_not"
+  candidate_vmul : 512 ≤ bounds "candidate_vmul"
+  candidate_vmul_1 : 512 ≤ bounds "candidate_vmul_1"
+  candidate_vsum_2 : 16 ≤ bounds "candidate_vsum_2"
+  candidate_vsum_3 : 1 ≤ bounds "candidate_vsum_3"
+  candidate_vfloor_divide : 1 ≤ bounds "candidate_vfloor_divide"
+  candidate_vclamp_min : 1 ≤ bounds "candidate_vclamp_min"
+  candidate_vsum_4 : 1 ≤ bounds "candidate_vsum_4"
+  candidate_vfloor_divide_1 : 1 ≤ bounds "candidate_vfloor_divide_1"
+  candidate_vclamp_min_1 : 1 ≤ bounds "candidate_vclamp_min_1"
+  candidate_vsum_5 : 16 ≤ bounds "candidate_vsum_5"
+  candidate_vmul_2 : 16 ≤ bounds "candidate_vmul_2"
+  candidate_vsum_6 : 1 ≤ bounds "candidate_vsum_6"
+  candidate_vmul_3 : 1 ≤ bounds "candidate_vmul_3"
+  candidate_vmul_4 : 1 ≤ bounds "candidate_vmul_4"
+  candidate_vreciprocal : 1 ≤ bounds "candidate_vreciprocal"
+  candidate_vmul_5 : 1 ≤ bounds "candidate_vmul_5"
+  candidate_vmul_6 : 1 ≤ bounds "candidate_vmul_6"
+  candidate_vmul_7 : 1 ≤ bounds "candidate_vmul_7"
+  candidate_vmul_8 : 16 ≤ bounds "candidate_vmul_8"
+  candidate_vmul_9 : 512 ≤ bounds "candidate_vmul_9"
+  candidate_vdiv_1 : 512 ≤ bounds "candidate_vdiv_1"
+  candidate_vdiv_2 : 512 ≤ bounds "candidate_vdiv_2"
+  candidate_vneg : 512 ≤ bounds "candidate_vneg"
+  candidate_vmul_10 : 512 ≤ bounds "candidate_vmul_10"
+  candidate_vdiv_3 : 512 ≤ bounds "candidate_vdiv_3"
+  candidate_vsum_7 : 32 ≤ bounds "candidate_vsum_7"
+  candidate_vadd_1 : 512 ≤ bounds "candidate_vadd_1"
+  candidate_vsigmoid_backward : 512 ≤ bounds "candidate_vsigmoid_backward"
+  candidate_vto_copy_3 : 512 ≤ bounds "candidate_vto_copy_3"
+
+end
+end VeriTile.Bench.PretrainKernels.local_masked_moe_aux_dx.DensePrefix

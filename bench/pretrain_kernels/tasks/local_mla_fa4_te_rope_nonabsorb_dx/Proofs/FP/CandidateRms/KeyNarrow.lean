@@ -1,0 +1,446 @@
+import bench.pretrain_kernels.tasks.local_mla_fa4_absorb_varlen_dx.Proofs.FP.GradientZeroWords
+import bench.pretrain_kernels.tasks.local_mla_fa4_te_rope_nonabsorb_dx.Proofs.FP.BufferBounds
+import bench.pretrain_kernels.tasks.local_mla_fa4_hd256_absorb_dx.Proofs.FP.Arithmetic
+import bench.pretrain_kernels.tasks.local_mla_fa4_te_rope_nonabsorb_dx.Proofs.FP.RotaryMachine
+import bench.pretrain_kernels.tasks.local_mla_fa4_hd256_absorb_sink_dsink.Proofs.FP.CandidateLogSumExp
+import bench.pretrain_kernels.tasks.local_mla_fa4_te_rope_nonabsorb_dx.Kernels
+import bench.pretrain_kernels.tasks.local_mla_fa4_hd256_absorb_sink_wgrad.Proofs.FP.ReferenceProbabilities
+import bench.pretrain_kernels.tasks.local_mla_fa4_absorb_sink_dsink.Proofs.FP.ReferenceGradientSteps
+import bench.pretrain_kernels.tasks.local_mla_fa4_hd256_absorb_sink_wgrad.Proofs.FP.NaNDot
+import bench.support.FP.PointwiseScratch
+
+namespace VeriTile.Bench.PretrainKernels.local_mla_fa4_te_rope_nonabsorb_dx.CandidateRms
+
+open VeriTile Triton FP.Structural
+open VeriTile.Triton.FP.PermutePair (Word store16 store32 plus16 minus16)
+open VeriTile.Triton.FP.StableTopKScratch (Trace)
+open VeriTile.Triton.FP.NonAbsorbWideScore (model MemoryAs sum_real sum_fp32 bf fp read_fp read_bf one16 sixteen32 inverse16)
+open VeriTile.Triton.FP.PermuteProbabilityPair (zero32 negative32 reduceSum)
+open local_mla_fa4_absorb_fwd.ScoreWitness (keyLatent)
+open local_mla_fa4_hd256_absorb_dx.GradientModel (inverseCube thirtyTwo32)
+open RotaryMachine (profile machine literal_negative_half literal_two)
+open local_mla_fa4_hd256_absorb_dx
+open local_mla_fa4_absorb_varlen_dx
+open VeriTile.Triton.FP.PointwiseScratch (dense_at)
+open local_mla_fa4_hd256_absorb_sink_wgrad.NaNDot (product_left)
+open local_mla_fa4_absorb_sink_dsink.ReferenceGradientSteps (sum_bf16)
+open local_mla_fa4_hd256_absorb_sink_dsink.CandidateLogSumExp (backend)
+open local_mla_fa4_absorb_sink_dsink.CandidateLogWord (withLog)
+open local_mla_fa4_hd256_absorb_dx.Arithmetic (withBf16Add withBf16Negate bf16_add bf16_negate)
+open local_mla_fa4_hd256_absorb_sink_wgrad.ReferenceProbabilities (arithmetic)
+open local_mla_fa4_te_rope_thd_absorb_fwd.TraceSources (pin)
+
+noncomputable section
+set_option maxRecDepth 22500
+set_option maxHeartbeats 8500000
+set_option linter.unusedSimpArgs false
+set_option linter.unusedVariables false
+set_option linter.unusedTactic false
+set_option linter.unreachableTactic false
+attribute [local irreducible] List.finRange TileShape.allIndices
+
+
+
+namespace Stage723
+
+def code (rows : Nat) : ComputeKernel :=
+  let candidate_vto_copy_22_ptr : RegionName := "candidate_vto_copy_22"
+  let candidate_vpow_7_ptr : RegionName := "candidate_vpow_7"
+  triton {
+    r141_z = tl.arange($(rows))
+    r141_value = ((tl.load($(candidate_vto_copy_22_ptr) + ((((r141_z / $(32768)) % $(2)) * $(32768)) + (((r141_z / $(256)) % $(128)) * $(256)) + (r141_z % $(256))), dtype=tl.float32)))
+    r141_value = r141_value.to(tl.float32)
+    r141_value = tl.broadcast_to(r141_value, [$(rows)])
+    tl.store($(candidate_vpow_7_ptr) + r141_z, r141_value)
+  }
+
+private def evaluate (rest : Algebra Word) (rows : Nat) (s : State Word) :
+    {t : State Word // run (model rest) (code rows).surfaceBody s = some t} := by
+  refine ⟨?_, ?_⟩
+  swap
+  simp [code, ComputeKernel.surfaceBody, run, step, evalExpr, evalComputeOp, evalOp_unfold,
+    State.setReg, numeric, natLe, natLt, numericEq, numericLe, numericLt, bop,
+    store, Region.cast, ComputeDType.eraseDType, Broadcast.leftIndex, Broadcast.rightIndex,
+    TileShape.dropInsertedIndex, Option.bind, State.scatter_regs, integralMod, integralFloorDiv,
+    TileShape.axisDim, ofFloat, toFloat, sum_real, sum_fp32, reduceSum]
+  try rfl
+
+private theorem safe (rest : Algebra Word) (rows : Nat) (s : State Word) (b : RegionName → Nat)
+    (read0 : 65536 ≤ b "candidate_vto_copy_22") (rowsFit : rows ≤ 65536) (write : rows ≤ b "candidate_vpow_7") :
+    Safety.traceSafeList (model rest) b (code rows).surfaceBody s := by
+  simp [code, ComputeKernel.surfaceBody, run, step, evalExpr, evalComputeOp, evalOp_unfold,
+    State.setReg, numeric, natLe, natLt, numericEq, numericLe, numericLt, bop,
+    store, Region.cast, ComputeDType.eraseDType, Broadcast.leftIndex, Broadcast.rightIndex,
+    TileShape.dropInsertedIndex, Option.bind, State.scatter_regs, integralMod, integralFloorDiv,
+    TileShape.axisDim, ofFloat, toFloat, sum_real, sum_fp32, reduceSum, Safety.traceSafeList, Safety.stepSafe,
+    Safety.safeExpr, Safety.safeCompute, Safety.safeOp.eq_def, Safety.safeAddress, Safety.safeMask,
+    Safety.addressSafe, Safety.maskActive]
+  repeat' constructor
+  all_goals
+    try intro i
+    try intro j
+    try have hi := i.isLt
+    try have hj := j.isLt
+    first
+    | exact i.isLt.trans_le write
+    | refine Nat.lt_of_lt_of_le ?_ read0
+      first | omega | split <;> omega | simp only [Int.tmod_def] <;> split <;> omega
+
+private theorem source :
+    (code 65536).surfaceBody = (Kernels.candidate.surfaceBody.drop 723).take 5 := rfl
+
+
+private theorem words (rest : Algebra Word) (s : State Word) (rows : Nat) (fit : rows ≤ 65536) (mem0 : MemoryAs s "candidate_vto_copy_22" 65536 (fun _ => fp sixteen32)) :
+    MemoryAs (evaluate (profile rest) rows s).val "candidate_vpow_7" rows (fun _ => fp sixteen32) := by
+  intro i live
+  simp only [evaluate]
+  rw [dense_at rows "candidate_vpow_7" _ _ i live]
+  simp only [bop, Broadcast.leftIndex, Broadcast.rightIndex, TileShape.dropInsertedIndex, integralMod,
+    integralFloorDiv, numeric, natLt, natLe, numericEq, numericLe, ofFloat, toFloat, Fin.val_mk]
+  unfold MemoryAs at mem0
+  simp (disch := omega) only [mem0, read_bf, read_fp, literal_negative_half, literal_two, RotaryMachine.literal_width, RotaryMachine.fp32_load, RotaryMachine.fp32_cast,
+    RotaryMachine.widen, RotaryMachine.narrow, RotaryMachine.multiply, RotaryMachine.add, RotaryMachine.divide,
+    GradientModel.word_fp32, RotaryArithmetic.word_bf16, GradientModel.widen_zero, GradientModel.widen_one,
+    GradientModel.mul_query_gain_zero, GradientModel.mul_sixteen_zero, GradientModel.mul_inverse_zero,
+    GradientModel.cube_inverse, GradientModel.mul_half_zero, GradientModel.mul_cube_zero,
+    GradientModel.div_query_zero, GradientModel.double_sixteen, GradientModel.mul_double_zero,
+    GradientModel.add_zeros, GradientZeroWords.narrowed]
+  try rfl
+
+attribute [local irreducible] evaluate Kernels.candidate in
+theorem execute (rest : Algebra Word) (s : State Word) (mem0 : MemoryAs s "candidate_vto_copy_22" 65536 (fun _ => fp sixteen32)) :
+    ∃ t, Trace (machine rest) BufferBounds.bounds
+      ((Kernels.candidate.surfaceBody.drop 723).take 5) s t ∧
+      MemoryAs t "candidate_vpow_7" 65536 (fun _ => fp sixteen32) := by
+  let t := evaluate (profile rest) 65536 s
+  have ran : Trace (machine rest) BufferBounds.bounds (code 65536).surfaceBody s t.val :=
+    ⟨t.property, safe (profile rest) 65536 s BufferBounds.bounds (by decide +kernel) (by decide) (by decide +kernel)⟩
+  exact ⟨t.val, pin ran source, words rest s 65536 (Nat.le_refl _) mem0⟩
+
+#axiomsClean execute
+end Stage723
+
+namespace Stage728
+
+def code (rows : Nat) : ComputeKernel :=
+  let candidate_vpow_7_ptr : RegionName := "candidate_vpow_7"
+  let candidate_vmul_36_ptr : RegionName := "candidate_vmul_36"
+  triton {
+    r142_z = tl.arange($(rows))
+    r142_value = (tl.load($(candidate_vpow_7_ptr) + ((((r142_z / $(32768)) % $(2)) * $(32768)) + (((r142_z / $(256)) % $(128)) * $(256)) + (r142_z % $(256))), dtype=tl.float32) * 2.0)
+    r142_value = r142_value.to(tl.float32)
+    r142_value = tl.broadcast_to(r142_value, [$(rows)])
+    tl.store($(candidate_vmul_36_ptr) + r142_z, r142_value)
+  }
+
+private def evaluate (rest : Algebra Word) (rows : Nat) (s : State Word) :
+    {t : State Word // run (model rest) (code rows).surfaceBody s = some t} := by
+  refine ⟨?_, ?_⟩
+  swap
+  simp [code, ComputeKernel.surfaceBody, run, step, evalExpr, evalComputeOp, evalOp_unfold,
+    State.setReg, numeric, natLe, natLt, numericEq, numericLe, numericLt, bop,
+    store, Region.cast, ComputeDType.eraseDType, Broadcast.leftIndex, Broadcast.rightIndex,
+    TileShape.dropInsertedIndex, Option.bind, State.scatter_regs, integralMod, integralFloorDiv,
+    TileShape.axisDim, ofFloat, toFloat, sum_real, sum_fp32, reduceSum]
+  try rfl
+
+private theorem safe (rest : Algebra Word) (rows : Nat) (s : State Word) (b : RegionName → Nat)
+    (read0 : 65536 ≤ b "candidate_vpow_7") (rowsFit : rows ≤ 65536) (write : rows ≤ b "candidate_vmul_36") :
+    Safety.traceSafeList (model rest) b (code rows).surfaceBody s := by
+  simp [code, ComputeKernel.surfaceBody, run, step, evalExpr, evalComputeOp, evalOp_unfold,
+    State.setReg, numeric, natLe, natLt, numericEq, numericLe, numericLt, bop,
+    store, Region.cast, ComputeDType.eraseDType, Broadcast.leftIndex, Broadcast.rightIndex,
+    TileShape.dropInsertedIndex, Option.bind, State.scatter_regs, integralMod, integralFloorDiv,
+    TileShape.axisDim, ofFloat, toFloat, sum_real, sum_fp32, reduceSum, Safety.traceSafeList, Safety.stepSafe,
+    Safety.safeExpr, Safety.safeCompute, Safety.safeOp.eq_def, Safety.safeAddress, Safety.safeMask,
+    Safety.addressSafe, Safety.maskActive]
+  repeat' constructor
+  all_goals
+    try intro i
+    try intro j
+    try have hi := i.isLt
+    try have hj := j.isLt
+    first
+    | exact i.isLt.trans_le write
+    | refine Nat.lt_of_lt_of_le ?_ read0
+      first | omega | split <;> omega | simp only [Int.tmod_def] <;> split <;> omega
+
+private theorem source :
+    (code 65536).surfaceBody = (Kernels.candidate.surfaceBody.drop 728).take 5 := rfl
+
+
+private theorem words (rest : Algebra Word) (s : State Word) (rows : Nat) (fit : rows ≤ 65536) (mem0 : MemoryAs s "candidate_vpow_7" 65536 (fun _ => fp sixteen32)) :
+    MemoryAs (evaluate (profile rest) rows s).val "candidate_vmul_36" rows (fun _ => fp thirtyTwo32) := by
+  intro i live
+  simp only [evaluate]
+  rw [dense_at rows "candidate_vmul_36" _ _ i live]
+  simp only [bop, Broadcast.leftIndex, Broadcast.rightIndex, TileShape.dropInsertedIndex, integralMod,
+    integralFloorDiv, numeric, natLt, natLe, numericEq, numericLe, ofFloat, toFloat, Fin.val_mk]
+  unfold MemoryAs at mem0
+  simp (disch := omega) only [mem0, read_bf, read_fp, literal_negative_half, literal_two, RotaryMachine.literal_width, RotaryMachine.fp32_load, RotaryMachine.fp32_cast,
+    RotaryMachine.widen, RotaryMachine.narrow, RotaryMachine.multiply, RotaryMachine.add, RotaryMachine.divide,
+    GradientModel.word_fp32, RotaryArithmetic.word_bf16, GradientModel.widen_zero, GradientModel.widen_one,
+    GradientModel.mul_query_gain_zero, GradientModel.mul_sixteen_zero, GradientModel.mul_inverse_zero,
+    GradientModel.cube_inverse, GradientModel.mul_half_zero, GradientModel.mul_cube_zero,
+    GradientModel.div_query_zero, GradientModel.double_sixteen, GradientModel.mul_double_zero,
+    GradientModel.add_zeros, GradientZeroWords.narrowed]
+  try rfl
+
+attribute [local irreducible] evaluate Kernels.candidate in
+theorem execute (rest : Algebra Word) (s : State Word) (mem0 : MemoryAs s "candidate_vpow_7" 65536 (fun _ => fp sixteen32)) :
+    ∃ t, Trace (machine rest) BufferBounds.bounds
+      ((Kernels.candidate.surfaceBody.drop 728).take 5) s t ∧
+      MemoryAs t "candidate_vmul_36" 65536 (fun _ => fp thirtyTwo32) := by
+  let t := evaluate (profile rest) 65536 s
+  have ran : Trace (machine rest) BufferBounds.bounds (code 65536).surfaceBody s t.val :=
+    ⟨t.property, safe (profile rest) 65536 s BufferBounds.bounds (by decide +kernel) (by decide) (by decide +kernel)⟩
+  exact ⟨t.val, pin ran source, words rest s 65536 (Nat.le_refl _) mem0⟩
+
+#axiomsClean execute
+end Stage728
+
+namespace Stage733
+
+def code (rows : Nat) : ComputeKernel :=
+  let candidate_vdiv_3_ptr : RegionName := "candidate_vdiv_3"
+  let candidate_vmul_36_ptr : RegionName := "candidate_vmul_36"
+  let candidate_vmul_37_ptr : RegionName := "candidate_vmul_37"
+  triton {
+    r143_z = tl.arange($(rows))
+    r143_value = (tl.load($(candidate_vdiv_3_ptr) + ((((r143_z / $(32768)) % $(2)) * $(32768)) + (((r143_z / $(256)) % $(128)) * $(256)) + (r143_z % $(256))), dtype=tl.float32) * tl.load($(candidate_vmul_36_ptr) + ((((r143_z / $(32768)) % $(2)) * $(32768)) + (((r143_z / $(256)) % $(128)) * $(256)) + (r143_z % $(256))), dtype=tl.float32))
+    r143_value = r143_value.to(tl.float32)
+    r143_value = tl.broadcast_to(r143_value, [$(rows)])
+    tl.store($(candidate_vmul_37_ptr) + r143_z, r143_value)
+  }
+
+private def evaluate (rest : Algebra Word) (rows : Nat) (s : State Word) :
+    {t : State Word // run (model rest) (code rows).surfaceBody s = some t} := by
+  refine ⟨?_, ?_⟩
+  swap
+  simp [code, ComputeKernel.surfaceBody, run, step, evalExpr, evalComputeOp, evalOp_unfold,
+    State.setReg, numeric, natLe, natLt, numericEq, numericLe, numericLt, bop,
+    store, Region.cast, ComputeDType.eraseDType, Broadcast.leftIndex, Broadcast.rightIndex,
+    TileShape.dropInsertedIndex, Option.bind, State.scatter_regs, integralMod, integralFloorDiv,
+    TileShape.axisDim, ofFloat, toFloat, sum_real, sum_fp32, reduceSum]
+  try rfl
+
+private theorem safe (rest : Algebra Word) (rows : Nat) (s : State Word) (b : RegionName → Nat)
+    (read0 : 65536 ≤ b "candidate_vdiv_3") (read1 : 65536 ≤ b "candidate_vmul_36") (rowsFit : rows ≤ 65536) (write : rows ≤ b "candidate_vmul_37") :
+    Safety.traceSafeList (model rest) b (code rows).surfaceBody s := by
+  simp [code, ComputeKernel.surfaceBody, run, step, evalExpr, evalComputeOp, evalOp_unfold,
+    State.setReg, numeric, natLe, natLt, numericEq, numericLe, numericLt, bop,
+    store, Region.cast, ComputeDType.eraseDType, Broadcast.leftIndex, Broadcast.rightIndex,
+    TileShape.dropInsertedIndex, Option.bind, State.scatter_regs, integralMod, integralFloorDiv,
+    TileShape.axisDim, ofFloat, toFloat, sum_real, sum_fp32, reduceSum, Safety.traceSafeList, Safety.stepSafe,
+    Safety.safeExpr, Safety.safeCompute, Safety.safeOp.eq_def, Safety.safeAddress, Safety.safeMask,
+    Safety.addressSafe, Safety.maskActive]
+  repeat' constructor
+  all_goals
+    try intro i
+    try intro j
+    try have hi := i.isLt
+    try have hj := j.isLt
+    first
+    | exact i.isLt.trans_le write
+    | refine Nat.lt_of_lt_of_le ?_ read0
+      first | omega | split <;> omega | simp only [Int.tmod_def] <;> split <;> omega
+    | refine Nat.lt_of_lt_of_le ?_ read1
+      first | omega | split <;> omega | simp only [Int.tmod_def] <;> split <;> omega
+
+private theorem source :
+    (code 65536).surfaceBody = (Kernels.candidate.surfaceBody.drop 733).take 5 := rfl
+
+
+private theorem words (rest : Algebra Word) (s : State Word) (rows : Nat) (fit : rows ≤ 65536) (mem0 : MemoryAs s "candidate_vdiv_3" 65536 (fun _ => fp negative32)) (mem1 : MemoryAs s "candidate_vmul_36" 65536 (fun _ => fp thirtyTwo32)) :
+    MemoryAs (evaluate (profile rest) rows s).val "candidate_vmul_37" rows (fun _ => fp negative32) := by
+  intro i live
+  simp only [evaluate]
+  rw [dense_at rows "candidate_vmul_37" _ _ i live]
+  simp only [bop, Broadcast.leftIndex, Broadcast.rightIndex, TileShape.dropInsertedIndex, integralMod,
+    integralFloorDiv, numeric, natLt, natLe, numericEq, numericLe, ofFloat, toFloat, Fin.val_mk]
+  unfold MemoryAs at mem0 mem1
+  simp (disch := omega) only [mem0, mem1, read_bf, read_fp, literal_negative_half, literal_two, RotaryMachine.literal_width, RotaryMachine.fp32_load, RotaryMachine.fp32_cast,
+    RotaryMachine.widen, RotaryMachine.narrow, RotaryMachine.multiply, RotaryMachine.add, RotaryMachine.divide,
+    GradientModel.word_fp32, RotaryArithmetic.word_bf16, GradientModel.widen_zero, GradientModel.widen_one,
+    GradientModel.mul_query_gain_zero, GradientModel.mul_sixteen_zero, GradientModel.mul_inverse_zero,
+    GradientModel.cube_inverse, GradientModel.mul_half_zero, GradientModel.mul_cube_zero,
+    GradientModel.div_query_zero, GradientModel.double_sixteen, GradientModel.mul_double_zero,
+    GradientModel.add_zeros, GradientZeroWords.narrowed]
+  try rfl
+
+attribute [local irreducible] evaluate Kernels.candidate in
+theorem execute (rest : Algebra Word) (s : State Word) (mem0 : MemoryAs s "candidate_vdiv_3" 65536 (fun _ => fp negative32)) (mem1 : MemoryAs s "candidate_vmul_36" 65536 (fun _ => fp thirtyTwo32)) :
+    ∃ t, Trace (machine rest) BufferBounds.bounds
+      ((Kernels.candidate.surfaceBody.drop 733).take 5) s t ∧
+      MemoryAs t "candidate_vmul_37" 65536 (fun _ => fp negative32) := by
+  let t := evaluate (profile rest) 65536 s
+  have ran : Trace (machine rest) BufferBounds.bounds (code 65536).surfaceBody s t.val :=
+    ⟨t.property, safe (profile rest) 65536 s BufferBounds.bounds (by decide +kernel) (by decide +kernel) (by decide) (by decide +kernel)⟩
+  exact ⟨t.val, pin ran source, words rest s 65536 (Nat.le_refl _) mem0 mem1⟩
+
+#axiomsClean execute
+end Stage733
+
+namespace Stage738
+
+def code (rows : Nat) : ComputeKernel :=
+  let candidate_vmul_33_ptr : RegionName := "candidate_vmul_33"
+  let candidate_vmul_37_ptr : RegionName := "candidate_vmul_37"
+  let candidate_vadd_16_ptr : RegionName := "candidate_vadd_16"
+  triton {
+    r144_z = tl.arange($(rows))
+    r144_value = (tl.load($(candidate_vmul_33_ptr) + ((((r144_z / $(32768)) % $(2)) * $(32768)) + (((r144_z / $(256)) % $(128)) * $(256)) + (r144_z % $(256))), dtype=tl.float32) + tl.load($(candidate_vmul_37_ptr) + ((((r144_z / $(32768)) % $(2)) * $(32768)) + (((r144_z / $(256)) % $(128)) * $(256)) + (r144_z % $(256))), dtype=tl.float32))
+    r144_value = r144_value.to(tl.float32)
+    r144_value = tl.broadcast_to(r144_value, [$(rows)])
+    tl.store($(candidate_vadd_16_ptr) + r144_z, r144_value)
+  }
+
+private def evaluate (rest : Algebra Word) (rows : Nat) (s : State Word) :
+    {t : State Word // run (model rest) (code rows).surfaceBody s = some t} := by
+  refine ⟨?_, ?_⟩
+  swap
+  simp [code, ComputeKernel.surfaceBody, run, step, evalExpr, evalComputeOp, evalOp_unfold,
+    State.setReg, numeric, natLe, natLt, numericEq, numericLe, numericLt, bop,
+    store, Region.cast, ComputeDType.eraseDType, Broadcast.leftIndex, Broadcast.rightIndex,
+    TileShape.dropInsertedIndex, Option.bind, State.scatter_regs, integralMod, integralFloorDiv,
+    TileShape.axisDim, ofFloat, toFloat, sum_real, sum_fp32, reduceSum]
+  try rfl
+
+private theorem safe (rest : Algebra Word) (rows : Nat) (s : State Word) (b : RegionName → Nat)
+    (read0 : 65536 ≤ b "candidate_vmul_33") (read1 : 65536 ≤ b "candidate_vmul_37") (rowsFit : rows ≤ 65536) (write : rows ≤ b "candidate_vadd_16") :
+    Safety.traceSafeList (model rest) b (code rows).surfaceBody s := by
+  simp [code, ComputeKernel.surfaceBody, run, step, evalExpr, evalComputeOp, evalOp_unfold,
+    State.setReg, numeric, natLe, natLt, numericEq, numericLe, numericLt, bop,
+    store, Region.cast, ComputeDType.eraseDType, Broadcast.leftIndex, Broadcast.rightIndex,
+    TileShape.dropInsertedIndex, Option.bind, State.scatter_regs, integralMod, integralFloorDiv,
+    TileShape.axisDim, ofFloat, toFloat, sum_real, sum_fp32, reduceSum, Safety.traceSafeList, Safety.stepSafe,
+    Safety.safeExpr, Safety.safeCompute, Safety.safeOp.eq_def, Safety.safeAddress, Safety.safeMask,
+    Safety.addressSafe, Safety.maskActive]
+  repeat' constructor
+  all_goals
+    try intro i
+    try intro j
+    try have hi := i.isLt
+    try have hj := j.isLt
+    first
+    | exact i.isLt.trans_le write
+    | refine Nat.lt_of_lt_of_le ?_ read0
+      first | omega | split <;> omega | simp only [Int.tmod_def] <;> split <;> omega
+    | refine Nat.lt_of_lt_of_le ?_ read1
+      first | omega | split <;> omega | simp only [Int.tmod_def] <;> split <;> omega
+
+private theorem source :
+    (code 65536).surfaceBody = (Kernels.candidate.surfaceBody.drop 738).take 5 := rfl
+
+
+private theorem words (rest : Algebra Word) (s : State Word) (rows : Nat) (fit : rows ≤ 65536) (mem0 : MemoryAs s "candidate_vmul_33" 65536 (fun _ => fp zero32)) (mem1 : MemoryAs s "candidate_vmul_37" 65536 (fun _ => fp negative32)) :
+    MemoryAs (evaluate (profile rest) rows s).val "candidate_vadd_16" rows (fun _ => fp zero32) := by
+  intro i live
+  simp only [evaluate]
+  rw [dense_at rows "candidate_vadd_16" _ _ i live]
+  simp only [bop, Broadcast.leftIndex, Broadcast.rightIndex, TileShape.dropInsertedIndex, integralMod,
+    integralFloorDiv, numeric, natLt, natLe, numericEq, numericLe, ofFloat, toFloat, Fin.val_mk]
+  unfold MemoryAs at mem0 mem1
+  simp (disch := omega) only [mem0, mem1, read_bf, read_fp, literal_negative_half, literal_two, RotaryMachine.literal_width, RotaryMachine.fp32_load, RotaryMachine.fp32_cast,
+    RotaryMachine.widen, RotaryMachine.narrow, RotaryMachine.multiply, RotaryMachine.add, RotaryMachine.divide,
+    GradientModel.word_fp32, RotaryArithmetic.word_bf16, GradientModel.widen_zero, GradientModel.widen_one,
+    GradientModel.mul_query_gain_zero, GradientModel.mul_sixteen_zero, GradientModel.mul_inverse_zero,
+    GradientModel.cube_inverse, GradientModel.mul_half_zero, GradientModel.mul_cube_zero,
+    GradientModel.div_query_zero, GradientModel.double_sixteen, GradientModel.mul_double_zero,
+    GradientModel.add_zeros, GradientZeroWords.narrowed]
+  try rfl
+
+attribute [local irreducible] evaluate Kernels.candidate in
+theorem execute (rest : Algebra Word) (s : State Word) (mem0 : MemoryAs s "candidate_vmul_33" 65536 (fun _ => fp zero32)) (mem1 : MemoryAs s "candidate_vmul_37" 65536 (fun _ => fp negative32)) :
+    ∃ t, Trace (machine rest) BufferBounds.bounds
+      ((Kernels.candidate.surfaceBody.drop 738).take 5) s t ∧
+      MemoryAs t "candidate_vadd_16" 65536 (fun _ => fp zero32) := by
+  let t := evaluate (profile rest) 65536 s
+  have ran : Trace (machine rest) BufferBounds.bounds (code 65536).surfaceBody s t.val :=
+    ⟨t.property, safe (profile rest) 65536 s BufferBounds.bounds (by decide +kernel) (by decide +kernel) (by decide) (by decide +kernel)⟩
+  exact ⟨t.val, pin ran source, words rest s 65536 (Nat.le_refl _) mem0 mem1⟩
+
+#axiomsClean execute
+end Stage738
+
+namespace Stage743
+
+def code (rows : Nat) : ComputeKernel :=
+  let candidate_vadd_16_ptr : RegionName := "candidate_vadd_16"
+  let candidate_vto_copy_41_ptr : RegionName := "candidate_vto_copy_41"
+  triton {
+    r145_z = tl.arange($(rows))
+    r145_value = tl.load($(candidate_vadd_16_ptr) + ((((r145_z / $(32768)) % $(2)) * $(32768)) + (((r145_z / $(256)) % $(128)) * $(256)) + (r145_z % $(256))), dtype=tl.float32)
+    r145_value = r145_value.to(tl.bfloat16)
+    r145_value = tl.broadcast_to(r145_value, [$(rows)])
+    tl.store($(candidate_vto_copy_41_ptr) + r145_z, r145_value)
+  }
+
+private def evaluate (rest : Algebra Word) (rows : Nat) (s : State Word) :
+    {t : State Word // run (model rest) (code rows).surfaceBody s = some t} := by
+  refine ⟨?_, ?_⟩
+  swap
+  simp [code, ComputeKernel.surfaceBody, run, step, evalExpr, evalComputeOp, evalOp_unfold,
+    State.setReg, numeric, natLe, natLt, numericEq, numericLe, numericLt, bop,
+    store, Region.cast, ComputeDType.eraseDType, Broadcast.leftIndex, Broadcast.rightIndex,
+    TileShape.dropInsertedIndex, Option.bind, State.scatter_regs, integralMod, integralFloorDiv,
+    TileShape.axisDim, ofFloat, toFloat, sum_real, sum_fp32, reduceSum]
+  try rfl
+
+private theorem safe (rest : Algebra Word) (rows : Nat) (s : State Word) (b : RegionName → Nat)
+    (read0 : 65536 ≤ b "candidate_vadd_16") (rowsFit : rows ≤ 65536) (write : rows ≤ b "candidate_vto_copy_41") :
+    Safety.traceSafeList (model rest) b (code rows).surfaceBody s := by
+  simp [code, ComputeKernel.surfaceBody, run, step, evalExpr, evalComputeOp, evalOp_unfold,
+    State.setReg, numeric, natLe, natLt, numericEq, numericLe, numericLt, bop,
+    store, Region.cast, ComputeDType.eraseDType, Broadcast.leftIndex, Broadcast.rightIndex,
+    TileShape.dropInsertedIndex, Option.bind, State.scatter_regs, integralMod, integralFloorDiv,
+    TileShape.axisDim, ofFloat, toFloat, sum_real, sum_fp32, reduceSum, Safety.traceSafeList, Safety.stepSafe,
+    Safety.safeExpr, Safety.safeCompute, Safety.safeOp.eq_def, Safety.safeAddress, Safety.safeMask,
+    Safety.addressSafe, Safety.maskActive]
+  repeat' constructor
+  all_goals
+    try intro i
+    try intro j
+    try have hi := i.isLt
+    try have hj := j.isLt
+    first
+    | exact i.isLt.trans_le write
+    | refine Nat.lt_of_lt_of_le ?_ read0
+      first | omega | split <;> omega | simp only [Int.tmod_def] <;> split <;> omega
+
+private theorem source :
+    (code 65536).surfaceBody = (Kernels.candidate.surfaceBody.drop 743).take 5 := rfl
+
+
+private theorem words (rest : Algebra Word) (s : State Word) (rows : Nat) (fit : rows ≤ 65536) (mem0 : MemoryAs s "candidate_vadd_16" 65536 (fun _ => fp zero32)) :
+    MemoryAs (evaluate (profile rest) rows s).val "candidate_vto_copy_41" rows (fun _ => bf plus16) := by
+  intro i live
+  simp only [evaluate]
+  rw [dense_at rows "candidate_vto_copy_41" _ _ i live]
+  simp only [bop, Broadcast.leftIndex, Broadcast.rightIndex, TileShape.dropInsertedIndex, integralMod,
+    integralFloorDiv, numeric, natLt, natLe, numericEq, numericLe, ofFloat, toFloat, Fin.val_mk]
+  unfold MemoryAs at mem0
+  simp (disch := omega) only [mem0, read_bf, read_fp, literal_negative_half, literal_two, RotaryMachine.literal_width, RotaryMachine.fp32_load, RotaryMachine.fp32_cast,
+    RotaryMachine.widen, RotaryMachine.narrow, RotaryMachine.multiply, RotaryMachine.add, RotaryMachine.divide,
+    GradientModel.word_fp32, RotaryArithmetic.word_bf16, GradientModel.widen_zero, GradientModel.widen_one,
+    GradientModel.mul_query_gain_zero, GradientModel.mul_sixteen_zero, GradientModel.mul_inverse_zero,
+    GradientModel.cube_inverse, GradientModel.mul_half_zero, GradientModel.mul_cube_zero,
+    GradientModel.div_query_zero, GradientModel.double_sixteen, GradientModel.mul_double_zero,
+    GradientModel.add_zeros, GradientZeroWords.narrowed]
+  try rfl
+
+attribute [local irreducible] evaluate Kernels.candidate in
+theorem execute (rest : Algebra Word) (s : State Word) (mem0 : MemoryAs s "candidate_vadd_16" 65536 (fun _ => fp zero32)) :
+    ∃ t, Trace (machine rest) BufferBounds.bounds
+      ((Kernels.candidate.surfaceBody.drop 743).take 5) s t ∧
+      MemoryAs t "candidate_vto_copy_41" 65536 (fun _ => bf plus16) := by
+  let t := evaluate (profile rest) 65536 s
+  have ran : Trace (machine rest) BufferBounds.bounds (code 65536).surfaceBody s t.val :=
+    ⟨t.property, safe (profile rest) 65536 s BufferBounds.bounds (by decide +kernel) (by decide) (by decide +kernel)⟩
+  exact ⟨t.val, pin ran source, words rest s 65536 (Nat.le_refl _) mem0⟩
+
+#axiomsClean execute
+end Stage743
+
+end
+end VeriTile.Bench.PretrainKernels.local_mla_fa4_te_rope_nonabsorb_dx.CandidateRms

@@ -1,49 +1,50 @@
-import bench.bug_detection.tasks.ben_chunked_reduction.Contract
+import bench.bug_detection.FullDomainInterpretation
+import bench.bug_detection.tasks.ben_chunked_reduction.Proofs.FP.Admitted
+import bench.bug_detection.tasks.ben_chunked_reduction.Proofs.FP.ExactWitness
+import VeriTile.Meta.StatementAudit
 
 namespace VeriTile.Bench.BugDetection.ben_chunked_reduction
 open VeriTile Triton
-noncomputable section
-set_option maxRecDepth 10000
-set_option maxHeartbeats 2000000
-open FP.Structural
 open scoped VeriTile.Spec
+noncomputable section
 
-abbrev Rules := Spec.Assumptions FP.GuardedFragment
+/-- Both launches read the complete 16 × 2048 BF16 input and the 2048 FP32
+weights and write every BF16 output. Each FP32 sum follows its supplied
+reduction tree. The carrier, shared backend and operand domain are universally quantified. The
+backend must validate the rules on that domain, and every operand used to
+rewrite the two trees must satisfy its finite guard there. -/
+def original : Admitted.Program where
+  kernel := Kernels.original
 
-/-- Primitive numerical models are explicit. No whole-program callback runs. -/
-def original {α : Type} (M : Algebra α)
-    (Allowed : (IO.FP.io α).Inputs → Prop) (D : FP.Guarded.Domain α) :
-    ProgramIO.GuardedProgram (IO.FP.io α) (fun vals => IO.FP.admissible vals ∧ Allowed vals) D where
-  jobs := [{ kernel := Kernels.original, backend := M, pids := fun _ => 0 }]
-  outputPrecision := [.bf16]
+def candidate : Admitted.Program where
+  kernel := Kernels.candidate
 
-def candidate {α : Type} (M : Algebra α)
-    (Allowed : (IO.FP.io α).Inputs → Prop) (D : FP.Guarded.Domain α) :
-    ProgramIO.GuardedProgram (IO.FP.io α) (fun vals => IO.FP.admissible vals ∧ Allowed vals) D where
-  jobs := [{ kernel := Kernels.candidate, backend := M, pids := fun _ => 0 }]
-  outputPrecision := [.bf16]
+abbrev Rules := FP.ScalarArithmetic.Rules
 
-/-- Unsolved equivalence under the displayed input/rule domains.
-Choose primitive models bound to the stated backends before solving this goal. -/
-def equivalenceProblem {α : Type} [Inhabited α] (M N : Algebra α)
-    (Allowed : (IO.FP.io α).Inputs → Prop) (D : FP.Guarded.Domain α) (R : Rules) : Prop :=
-  original M Allowed D ≡[R] candidate N Allowed D
+/-- Named goal used by the task catalog. -/
+def equivalenceProblem (R : Rules) : Prop := original ≡[R] candidate
 
-def inequivalenceProblem {α : Type} [Inhabited α] (M N : Algebra α)
-    (Allowed : (IO.FP.io α).Inputs → Prop) (D : FP.Guarded.Domain α) (R : Rules) : Prop :=
-  ¬ equivalenceProblem M N Allowed D R
+abbrev inequivalenceProblem (R : Rules) : Prop := ¬ equivalenceProblem R
 
-/-- An exact output/interface mismatch is separate from refuting ≡[R]. -/
-def counterexampleProblem {α : Type} [Inhabited α] (M N : Algebra α)
-    (Allowed : (IO.FP.io α).Inputs → Prop) : Prop :=
-  ∃ vals, IO.FP.admissible vals ∧ Allowed vals ∧ ∃ bounds initial left right,
-    (IO.FP.io α).InBounds bounds vals ∧
-    (IO.FP.io α).InputCells vals initial ∧
-    ScheduleSafe bounds [{ kernel := Kernels.original, backend := M, pids := fun _ => 0 }] initial ∧
-    ScheduleSafe bounds [{ kernel := Kernels.candidate, backend := N, pids := fun _ => 0 }] initial ∧
-    runSchedule [{ kernel := Kernels.original, backend := M, pids := fun _ => 0 }] initial = some left ∧
-    runSchedule [{ kernel := Kernels.candidate, backend := N, pids := fun _ => 0 }] initial = some right ∧
-    ∃ offset < 16*2048, left.mem "out" offset ≠ right.mem "out" offset
+/-- Reordering the two FP32 reduction trees preserves the task's IO under
+the admitted rules and the finite-operand contract. -/
+specification fp_equivalence (R : Rules) :
+    original ≡[R] candidate := by
+  exact Spec.FloatingPoint.ofNumerical (lhs := original) (rhs := candidate)
+    (structural := fun _ _ => False) rfl rfl (Admitted.execution_under_rules R)
+
+#axiomsClean fp_equivalence
+#print_fp_assumptions fp_equivalence
+
+/-- The full IEEE FP32 domain admits no faithful exact interpretation of the
+rule table. Rounded ADD-ASSOC fails there. The public equivalence is
+conditional on a domain model and its operand guards. On unrestricted
+IEEE inputs, `fp_counterexample` exhibits distinct BF16 output bits. -/
+theorem no_realization (R : Rules) : ¬ ∃ M : FP.Structural.Algebra ben_mask_add_vs_fill.SourceGraph.Carrier,
+    ScalarRuleDomain.Models R.assumptions M :=
+  fun ⟨M, model⟩ => ScalarRuleDomain.no_full_exact_model R M model
+
+#axiomsClean no_realization
 
 end
 end VeriTile.Bench.BugDetection.ben_chunked_reduction

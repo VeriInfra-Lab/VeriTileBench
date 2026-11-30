@@ -1,33 +1,43 @@
-import bench.pretrain_kernels.tasks.te_fused_attn_mla_thd.Contract
+import bench.bug_detection.AdmittedKernelPair
+import bench.pretrain_kernels.tasks.te_fused_attn_mla_thd.IO
+import bench.pretrain_kernels.tasks.te_fused_attn_mla_thd.Proofs.FP.FixedModel
 
 namespace VeriTile.Bench.PretrainKernels.te_fused_attn_mla_thd
-open VeriTile Triton
-noncomputable section
-set_option maxRecDepth 50000
-set_option maxHeartbeats 2000000
-open FP.Structural
+open VeriTile Triton FP.Structural
 open scoped VeriTile.Spec
+open FixedModel
+open VeriTile.Triton.FP.FA4NativeNorm.TEForward (execute capacities outsideOriginal outsideCandidate written20)
+open VeriTile.Triton.FP.FA4NativeNorm (model)
+open VeriTile.Triton.FP.PermutePair (Word)
+noncomputable section
 
-abbrev Rules := Spec.Assumptions FP.GuardedFragment
+def runtime (e : (Algebra Word)) : AdmittedKernelPair.Runtime where
+  Carrier := Word
+  inhabited := inferInstance
+  backend := model e
+  io := IO.FP.io Word
+  admissible := IO.FP.admissible
 
-/-- Primitive numerical models are explicit. No whole-program callback runs. -/
-def original {α : Type} (M : Algebra α)
-    (Allowed : (IO.FP.io α).Inputs → Prop) (D : FP.Guarded.Domain α) :
-    ProgramIO.GuardedProgram (IO.FP.io α) (fun vals => IO.FP.admissible vals ∧ Allowed vals) D where
-  jobs := [{ kernel := Kernels.original, backend := M, pids := fun _ => 0 }]
+def original : AdmittedKernelPair.Program runtime where
+  kernel := Kernels.original
   outputPrecision := [.bf16]
 
-def candidate {α : Type} (M : Algebra α)
-    (Allowed : (IO.FP.io α).Inputs → Prop) (D : FP.Guarded.Domain α) :
-    ProgramIO.GuardedProgram (IO.FP.io α) (fun vals => IO.FP.admissible vals ∧ Allowed vals) D where
-  jobs := [{ kernel := Kernels.candidate, backend := M, pids := fun _ => 0 }]
+def candidate : AdmittedKernelPair.Program runtime where
+  kernel := Kernels.candidate
   outputPrecision := [.bf16]
 
-/-- Unsolved equivalence under the displayed input/rule domains.
-Choose primitive models bound to the stated backends before solving this goal. -/
-def equivalenceProblem {α : Type} [Inhabited α] (M N : Algebra α)
-    (Allowed : (IO.FP.io α).Inputs → Prop) (D : FP.Guarded.Domain α) (R : Rules) : Prop :=
-  original M Allowed D ≡[R] candidate N Allowed D
+abbrev Rules := FP.ScalarArithmetic.Rules
+
+def equivalenceProblem (R : Rules) : Prop := original ≡[R] candidate
+
+specification fp_equivalence (R : Rules) :
+    original ≡[R] candidate := by
+  apply AdmittedKernelPair.Program.ofStrict original candidate R rfl
+  intro e D allowed
+  exact FixedModel.fp_equivalence e allowed D []
+
+#print_fp_assumptions fp_equivalence
+#axiomsClean fp_equivalence
 
 end
 end VeriTile.Bench.PretrainKernels.te_fused_attn_mla_thd

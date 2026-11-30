@@ -1,0 +1,29 @@
+import bench.pretrain_kernels.tasks.local_mla_fa4_nonabsorb_fwd.Proofs.FP.Literals
+import bench.pretrain_kernels.tasks.local_mla_fa4_nonabsorb_fwd.Proofs.FP.Original5
+
+namespace VeriTile.Triton.FP.NonAbsorbWideScore
+open VeriTile Triton FP.Structural
+open VeriTile.Triton.FP.PermutePair (Word store16 store32 plus16)
+open VeriTile.Triton.FP.PermuteProbabilityPair (zero32 one32)
+noncomputable section
+set_option maxRecDepth 20000
+set_option maxHeartbeats 5000000
+set_option linter.unusedSimpArgs false
+set_option linter.unusedTactic false
+attribute [local irreducible] List.finRange TileShape.allIndices
+
+theorem stageWordsOriginal5 (rest : Algebra Word) (rows : Nat) (s : State Word)
+    (fit : rows ≤ 256) (source : MemoryAs s "parameter4" 256 (fun i=> fp zero32)) :
+    MemoryAs (runOriginal5 rest rows s).val "vmul_4" rows (fun i => fp zero32) := by
+  intro i atResult
+  simp only [runOriginal5]
+  rw [PointwiseScratch.dense_at rows "vmul_4" _ _ i atResult]
+  dsimp only
+  rw [source i (by omega),read_fp]
+  rw [(mapped_literals rest _).2.1]
+  change fp (FP.mul .ieeeValue zero32 gammaScale)=_
+  rw [strict_zero.2.1]
+
+#axiomsClean stageWordsOriginal5
+end
+end VeriTile.Triton.FP.NonAbsorbWideScore
