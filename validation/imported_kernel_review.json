@@ -51213,7 +51213,7 @@
     }
   },
   "source_sha256": {
-    "AGENTS.md": "690c4d2612488f9d3f4298f8c62ce3dc93e380d41980b7a2988c11a67899a928",
+    "AGENTS.md": "437dfd5d74b609a6b7616a469632fb305ae4e1e908875311f86653ea909128df",
     "VeriTile/Triton/Float/GuardedProgramIO.lean": "d49d97865627028acef594b848a4627e83e139849ce8f882c8901d75e11d6046",
     "VeriTile/Triton/Memory/LogicalScheduledKernelIO.lean": "63fc2fd56a16d72f476294a9bd175483cc1d188e5760f18d0c40ba59d9764e2b",
     "bench/bug_detection/AdmittedKernelPair.lean": "aad148aba8cb8511535124534d38e930427dc6c5561b786dfbd98090752ba226",
@@ -64940,7 +64940,7 @@
     "bench/support/FP/PointwiseScratch.lean": "4b9f903f9622b37de6806790e58ae575869f827e691740887bc620c74427d4c0",
     "bench/support/FP/SiluExpansion.lean": "e2609a4b6f5d004995cfbe136385334a85fc155f388127ae55cc3b19dded1d2d",
     "documents/bench/MAIN_THEOREM_CONVENTIONS.md": "9dc259248e787fc23d3b496b716d152a0ff1557845bd61e9f2bee53a057994ea",
-    "lakefile.toml": "b7cddb788473d9155519dc7eeade1115f0422126c6d330547ac5aef6f38489ac",
+    "lakefile.toml": "bfb7d401664c8989f66d70023da62b91628967498a493613c90e15e37a84989c",
     "scripts/bench/check_imported_kernel_review.py": "90c413be3e41a914d0fd16fc6b1f36990f938e14e37ef7c35ebcf2c083959fb0",
     "tests/lean/FPGuardedProgramIO.lean": "0fdd3d571fbb4343cf7340232e862484535e900d62005684d1db51d641553fc3"
   },
@@ -65193,6 +65193,24 @@
     ],
     "basis": "The core revision only adds RangeInduction.lean; every pre-existing shared Lean source is byte-identical. The new module is imported by nine TritonBench-G loop proofs, outside the 334-challenge semantic closure. Structural facts and counterexample probes are recomputed by check_imported_kernel_review.py.",
     "semantic_certification": "NOT_ESTABLISHED",
+    "proof_or_source_binding_status_changes": false
+  },
+  "nanogpt_track1_packaging_revalidation": {
+    "date": "2026-11-23",
+    "reviewed_inputs_changed": [
+      "lakefile.toml"
+    ],
+    "basis": "Lake adds an independent NanoGPTTrack1 target. The existing libraries and dependency pin are unchanged. The checker recomputed the recorded structural facts and counterexample probes.",
+    "semantic_certification": "NOT_ESTABLISHED",
+    "proof_or_source_binding_status_changes": false
+  },
+  "fp_equivalence_quantifier_rule": {
+    "date": "2026-11-27",
+    "changed_inputs": [
+      "AGENTS.md"
+    ],
+    "previous_instruction_sha256": "b74592e8377c2e6c3e7a825b71f163860fc48ad498aed53b625dc78703d12794",
+    "scope": "Instruction clarification only: the numerical judgement behind a public FP equivalence quantifies over both the model and the rule domain, carries no model-existence conjunct, and needs a separate non-vacuity witness and a candidate-substitution check before it is recorded as complete. The 334 deferred tasks, semantic dependencies and all pending classifications are unchanged.",
     "proof_or_source_binding_status_changes": false
   },
   "word_backend_dependency_refresh": {
