@@ -1,10 +1,10 @@
-# 保留：公开 RoundedKernelPair 题目
+# 已证明：公开 RoundedKernelPair 等价
 
 ## VeriTile.Bench.Examples.FlatVectorAdd.RoundedFP
 
-- **结论：保留。** 未声明 `fp_equivalence` 或 `fp_inequivalence`。
-- **缺口：** 旧的局部 ADD-COMMUTE 定理只在实际加法位置满足 finite guard 时给出执行一致性；尚需把该 guard 由 StandardInputs 和输入加载推出，并证明本公开 IO 的 TraceSafe、完整写回及 frame。
+- **结论：等价。** [FPEquiv.lean](FPEquiv.lean) 的 `specification equivalence` 直接证明公开命题。
+- **证明路线：** 复用旧 kernel 对应关系，并由 MaskedBinaryAdd.roundedGood 在整个 Ext 上证明 ADD-COMMUTE；覆盖 mask、每个有效地址的 raw cell 写回及外部 frame、双边 TraceSafe。 合法输入见证及公开定理通过 `#axiomsClean`。
 - **旧规格：** [LegacyFPEquiv.lean](LegacyFPEquiv.lean)，原文完整保留。
 - **新规格：** [FPEquiv.lean](../FPEquiv.lean)，直接引用现有两份 kernel；只比较标准 Pair 的 pid=0 单次 launch。若原规格包含全 grid，单次 launch 结论不代表完整 grid。
-- **关键接口：** `RoundedKernelPair.equiv_iff`、`Pair.EquivalentFor`、`StandardInputs`、`AdmitsTable`（含 MMA-ADD-ZERO）。没有新定理或公理。
+- **关键接口：** `RoundedKernelPair.equiv_iff`、`Pair.EquivalentFor`、`StandardInputs`、`AdmitsTable`（含 MMA-ADD-ZERO）。无新增公理。未提供 GPU 计时。
 

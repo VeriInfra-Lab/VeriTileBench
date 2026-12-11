@@ -1,5 +1,26 @@
-import bench.examples.HyperConnectionsDepth.FPEquiv
-import bench.examples.HyperConnectionsDepth.Proofs.LegacyFPEquiv
+import bench.examples.HyperConnectionsDepth.Proofs.RoundedScalar
+import bench.examples.HyperConnectionsDepth.Proofs.RoundedMatrixComplete
 
-/-! The older model-specific proof is preserved above. No public rounded-real
-equivalence or inequivalence is claimed here. See OPEN.md for the obligations. -/
+namespace VeriTile.Bench.Examples.HyperConnectionsDepth.RoundedFP
+open VeriTile Triton FP.Structural RoundedExt
+open scoped VeriTile.Spec
+noncomputable section
+
+specification equivalence (tau : ℝ) (R : Rules) : original tau ≡[R] candidate tau :=
+  complete_scalar tau R
+
+#axiomsClean equivalence
+end
+end VeriTile.Bench.Examples.HyperConnectionsDepth.RoundedFP
+
+namespace VeriTile.Bench.Examples.HyperConnectionsDepth.RoundedFP.Matrix
+open VeriTile Triton FP.Structural RoundedExt
+open scoped VeriTile.Spec
+noncomputable section
+
+specification equivalence (S T D I : Nat) (tau : ℝ) (R : Rules) : original S T D I tau ≡[R] candidate S T D I tau :=
+  complete_matrix S T D I tau R
+
+#axiomsClean equivalence
+end
+end VeriTile.Bench.Examples.HyperConnectionsDepth.RoundedFP.Matrix
