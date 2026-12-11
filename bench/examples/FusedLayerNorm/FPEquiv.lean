@@ -33,9 +33,11 @@ def io (α : Type) (N stride : Nat) (ε : ℝ) : ProgramIO α α where
   observe := fun _ _ => id
 
 /-- Valid shape/metadata contract, not a numerical rewrite guard.
-The bound on floating inputs is supplied separately by StandardInputs. -/
+`N < 2^64` is the source's `tl.full((), N, tl.uint64)` count range, the same
+`hWord` that RealCorrect assumes. The bound on floating inputs is supplied
+separately by StandardInputs. -/
 def admissible {α : Type} (N stride : Nat) (ε : ℝ) (_vals : (io α N stride ε).Inputs) : Prop :=
-  0 < N
+  0 < N ∧ N < 2^64
 end IO.FP
 
 section

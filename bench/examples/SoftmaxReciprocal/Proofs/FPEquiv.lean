@@ -1,6 +1,8 @@
 import bench.examples.SoftmaxReciprocal.FPEquiv
 import bench.examples.SoftmaxReciprocal.Proofs.LegacyFPEquiv
-import bench.support.FP.Rounded.Representable
+import bench.support.FP.Rounded.ReciprocalExceptional
+import bench.examples.SoftmaxReciprocal.Proofs.RoundedGuards
+import bench.support.FP.Rounded.Roundings
 
 namespace VeriTile.Bench.Examples.SoftmaxReciprocal.RoundedFP
 open VeriTile Triton FP.Structural RoundedExt SingleLaunch
@@ -26,22 +28,28 @@ private theorem both_safe (M : Algebra Ext) (B : Nat) (hB : 0<B) (s : State Ext)
       ComputeDType.eraseDType,Broadcast.leftIndex,Broadcast.rightIndex]
   all_goals exact ⟨hx,hy⟩
 
-/-- Guard of the actual division site, evaluated after the loaded inputs,
-maximum, subtraction, tl.exp and reduction. -/
-def denominatorGuards (r : Rounding) (plans : Plans) (B : Nat) (x : Fin B→Ext) : Prop :=
-  let M:=RoundedKernelPair.backend r plans
-  (∀ j, guards r .finite (exponentials M B x j)) ∧
-    guards r .finite (denominator M B x) ∧
-    guards r .nonzero (denominator M B x)
+theorem legal_inputs (B : Nat) (hB : 0<B) :
+    ∃ r : Rounding, AdmitsTable r ∧ ∃ vals : (IO.FP.io Ext B).Inputs,
+      IO.FP.admissible B vals ∧ StandardInputs (IO.FP.io Ext B) vals ∧
+      ∃ b s,(IO.FP.io Ext B).InBounds b vals ∧ (IO.FP.io Ext B).InputCells vals s := by
+  classical
+  let io:=IO.FP.io Ext B
+  let vals:io.Inputs:=fun k _=>defaultValue io.inputs[k].dtype
+  let s:State Ext:={mem:=fun _ _=>.mk .real (.fin 0),regs:=fun _ _ _=>none,pids:=fun _=>0,numPids:=fun _=>1,undef:=fun d _ _=>defaultValue d}
+  let b (rg : RegionName):=if rg∈io.buffers then B else 0
+  refine ⟨nearestExactSingle,nearestExactSingle_admitsTable,vals,hB,?_,b,s,?_,?_⟩
+  · intro k j act;change Fin 1 at k;fin_cases k;exact ⟨0,rfl,by norm_num [standardBound]⟩
+  · refine ⟨fun rg hn=>if_neg hn,?_,?_,?_⟩
+    · intro k j act;change Fin 1 at k;fin_cases k;change TileShape.linearIndex [B] j<B
+      simpa [TileShape.linearIndex,TileShape.product] using j.1.isLt
+    · intro k j act;change Fin 1 at k;fin_cases k;change TileShape.linearIndex [B] j<B
+      simpa [TileShape.linearIndex,TileShape.product] using j.1.isLt
+    · intro k;exact k.elim0
+  · intro k j act;change Fin 1 at k;fin_cases k;rfl
 
-/-- The complete public statement follows if the numerical guard can be
-established for all actual legal inputs and plans. We do not assert that premise. -/
-theorem conditional_equivalence (B : Nat) (R : Rules)
-    (ready : ∀ r : Rounding, AdmitsTable r → ∀ plans vals,
-      IO.FP.admissible B vals → StandardInputs (IO.FP.io Ext B) vals →
-      ∀ initial : State Ext, (IO.FP.io Ext B).InputCells vals initial →
-        denominatorGuards r plans B (fun j => (initial.mem "x" j.val).read .real)) :
-    original B ≡[R] candidate B := by
+/-- The public result handles all denominator constructors, rather than
+requiring every valid reduction tree to have a finite nonzero sum. -/
+specification equivalence (B : Nat) (R : Rules) : original B ≡[R] candidate B := by
   apply RoundedKernelPair.of_equivalent R (p:=original B) (q:=candidate B) rfl
   intro r ok plans vals adm std bounds hb initial cells xs hx ys hy
   let ka:=originalKernel "x" "y" B
@@ -62,8 +70,19 @@ theorem conditional_equivalence (B : Nat) (R : Rules)
     change TileShape.linearIndex [B] (i,())<bounds "y" at h
     simpa [TileShape.linearIndex,TileShape.product] using h
   let x : Fin B→Ext := fun i=>(s.mem "x" (s.pids 0*B+i.val)).read .real
-  have hd : denominatorGuards r plans B x := by
-    simpa [x,pid,s,g,LaunchProgram.on,Invocation.initial,bindRegisters] using ready r ok plans vals adm std initial cells
+  have input_bounded (i : Fin B) : Bounded (x i) := by
+    have h := std (0:Fin 1) (i,()) trivial
+    change Bounded (vals (0:Fin 1) (i,())) at h
+    have c:=cells (0:Fin 1) (i,()) trivial
+    change initial.mem "x" (TileShape.linearIndex [B] (i,())) =
+      Cell.mk .real (mapValue id .real (vals (0:Fin 1) (i,()))) at c
+    have eq:=congrArg (fun c : Cell Ext=>c.read .real) c
+    have e : x i=vals (0:Fin 1) (i,()) := by
+      simpa [x,pid,s,g,LaunchProgram.on,Invocation.initial,bindRegisters,TileShape.linearIndex,TileShape.product,mapValue] using eq
+    rw [e]
+    exact h
+  have hn := numerator_finite r plans B adm x input_bounded
+  have hd := denominator_grid r plans B x
   obtain ⟨a,ra,va,fa⟩:=original_run M B adm s x (fun _=>rfl)
   obtain ⟨b,rb,vb,fb⟩:=reciprocal_run M B adm s x (fun _=>rfl)
   have hs:=both_safe M B adm s bounds pid bx by'
@@ -77,7 +96,7 @@ theorem conditional_equivalence (B : Nat) (R : Rules)
     rcases j with ⟨i,⟨⟩⟩
     change mapCell id (a.mem "y" (TileShape.linearIndex [B] (i,())))=mapCell id (b.mem "y" (TileShape.linearIndex [B] (i,())))
     simp only [TileShape.linearIndex,TileShape.product,Nat.mul_one,Nat.add_zero]
-    have same := rewrite_at r plans ok (exponentials M B x i) (denominator M B x) (hd.1 i) hd.2.1 hd.2.2
+    have same := reciprocal_all_denominators r plans ok (exponentials M B x i) (denominator M B x) (hn i) hd
     have same' : FP.Reciprocal.quotient .fp32 M (exponentials M B x i) (denominator M B x) =
       FP.Reciprocal.reciprocal .fp32 M (exponentials M B x i) (denominator M B x) := same
     have ea := (va i).trans ((congrArg (fun v=>Cell.mk .bf16 (output M v)) same').trans (vb i).symm)
@@ -99,6 +118,7 @@ theorem conditional_equivalence (B : Nat) (R : Rules)
       simpa [pid,h,TileShape.linearIndex,TileShape.product] using hh
     · exact Or.inl h
 
-#axiomsClean conditional_equivalence
+#axiomsClean legal_inputs
+#axiomsClean equivalence
 end
 end VeriTile.Bench.Examples.SoftmaxReciprocal.RoundedFP

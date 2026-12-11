@@ -1,6 +1,6 @@
 import bench.examples.HyperConnectionsWidth.FPEquiv
 import bench.examples.HyperConnectionsWidth.Proofs.LegacyFPEquiv
-import bench.support.FP.Rounded.Representable
+import bench.support.FP.Rounded.ReciprocalExceptional
 namespace VeriTile.Bench.Examples.HyperConnectionsWidth.RoundedFP.Matrix
 open VeriTile Triton FP.Structural RoundedExt
 open VeriTile.Bench.Examples.HyperConnectionsWidth.Kernels
@@ -29,9 +29,7 @@ theorem source_parts (cand : Bool) (S T D I : Nat) (tau : ℝ) :
 theorem first_site_agrees (r : Rounding) (ok : AdmitsTable r) (plans : Plans)
     (S T D I : Nat) (tau : ℝ) (s : State Ext) (x : Values Ext .real [S,S])
     (reg : s.regs .real [S,S] "h_res_logits" = some x)
-    (finite : ∀ i, guards r .finite (x i))
-    (tf : guards r .finite ((RoundedKernelPair.backend r plans).literal (some .fp32) .real tau))
-    (tn : guards r .nonzero ((RoundedKernelPair.backend r plans).literal (some .fp32) .real tau)) :
+    (finite : ∀ i, guards r .finite (x i)) :
     run (RoundedKernelPair.backend r plans) (siteCode Bool.false S T D I tau Bool.false) s =
       run (RoundedKernelPair.backend r plans) (siteCode Bool.true S T D I tau Bool.false) s := by
   let M:=RoundedKernelPair.backend r plans
@@ -44,15 +42,13 @@ theorem first_site_agrees (r : Rounding) (ok : AdmitsTable r) (plans : Plans)
         (bop (M.binary (some .fp32) .real .div) Broadcast.nil
           (fun _=>M.literal (some .fp32) .real 1) (fun _=>M.literal (some .fp32) .real tau)) := by
     funext i
-    exact rewrite_at r plans ok (x i) (M.literal (some .fp32) .real tau) (finite i) tf tn
+    exact reciprocal_all_denominators r plans ok (x i) (M.literal (some .fp32) .real tau) (finite i) (rounded_grid r none tau)
   rw [eq]
 
 theorem second_site_agrees (r : Rounding) (ok : AdmitsTable r) (plans : Plans)
     (S T D I : Nat) (tau : ℝ) (s : State Ext) (x : Values Ext .real [S,T])
     (reg : s.regs .real [S,T] "h_pre_logits" = some x)
-    (finite : ∀ i, guards r .finite (x i))
-    (tf : guards r .finite ((RoundedKernelPair.backend r plans).literal (some .fp32) .real tau))
-    (tn : guards r .nonzero ((RoundedKernelPair.backend r plans).literal (some .fp32) .real tau)) :
+    (finite : ∀ i, guards r .finite (x i)) :
     run (RoundedKernelPair.backend r plans) (siteCode Bool.false S T D I tau Bool.true) s =
       run (RoundedKernelPair.backend r plans) (siteCode Bool.true S T D I tau Bool.true) s := by
   let M:=RoundedKernelPair.backend r plans
@@ -65,7 +61,7 @@ theorem second_site_agrees (r : Rounding) (ok : AdmitsTable r) (plans : Plans)
         (bop (M.binary (some .fp32) .real .div) Broadcast.nil
           (fun _=>M.literal (some .fp32) .real 1) (fun _=>M.literal (some .fp32) .real tau)) := by
     funext i
-    exact rewrite_at r plans ok (x i) (M.literal (some .fp32) .real tau) (finite i) tf tn
+    exact reciprocal_all_denominators r plans ok (x i) (M.literal (some .fp32) .real tau) (finite i) (rounded_grid r none tau)
   rw [eq]
 
 /-- Conditional equality of the complete actual kernel executions, not
@@ -73,8 +69,6 @@ merely of a scalar formula. Both loops and both matrix products occur in the
 unchanged segments. The reached-register guards still need to be discharged. -/
 theorem conditional_run_agrees (r : Rounding) (ok : AdmitsTable r) (plans : Plans)
     (S T D I : Nat) (tau : ℝ) (initial : State Ext)
-    (tf : guards r .finite ((RoundedKernelPair.backend r plans).literal (some .fp32) .real tau))
-    (tn : guards r .nonzero ((RoundedKernelPair.backend r plans).literal (some .fp32) .real tau))
     (firstReady : ∀ t, run (RoundedKernelPair.backend r plans)
       ((source Bool.false S T D I tau).surfaceBody.take 9) initial = some t →
         ∃ x : Values Ext .real [S,S], t.regs .real [S,S] "h_res_logits"=some x ∧ ∀ i, guards r .finite (x i))
@@ -94,7 +88,7 @@ theorem conditional_run_agrees (r : Rounding) (ok : AdmitsTable r) (plans : Plan
   | some t =>
     simp only [Option.bind_some]
     obtain ⟨x,hx,fx⟩:=firstReady t h
-    rw [first_site_agrees r ok plans S T D I tau t x hx fx tf tn]
+    rw [first_site_agrees r ok plans S T D I tau t x hx fx]
     cases h1 : run (RoundedKernelPair.backend r plans) (siteCode Bool.true S T D I tau Bool.false) t with
     | none => rfl
     | some u =>
@@ -104,7 +98,7 @@ theorem conditional_run_agrees (r : Rounding) (ok : AdmitsTable r) (plans : Plan
       | some v =>
         simp only [Option.bind_some]
         obtain ⟨y,hy,fy⟩:=secondReady t u v h h1 h2
-        rw [second_site_agrees r ok plans S T D I tau v y hy fy tf tn]
+        rw [second_site_agrees r ok plans S T D I tau v y hy fy]
 
 #axiomsClean source_parts
 #axiomsClean first_site_agrees
