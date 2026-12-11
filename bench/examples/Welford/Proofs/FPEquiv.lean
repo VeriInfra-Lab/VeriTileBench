@@ -1,3 +1,4 @@
+import bench.examples.Welford.Proofs.BoundedExactSingle
 import bench.examples.Welford.Proofs.RoundedCountWrap
 import bench.support.FP.Rounded.StrictLaunches
 import VeriTile.Meta.Disprove
